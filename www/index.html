@@ -88,6 +88,13 @@
     <button class="go" type="button" id="aiCover">Crea copertina</button>
     <span class="hint" id="aiCoverHint">Usa la foto selezionata nella striscia (o la prima della griglia).</span>
   </section>
+  <section class="panel">
+    <div class="step"><h2>Vestibilità</h2><span class="pill">foto in più, facoltativa</span></div>
+    <p class="hint">Dalle misure di Carica calcolo come veste il capo e su quale corporatura. Poi il regista fa generare una <b>modella ideale</b> (inventata) con il tuo capo addosso. La foto va in seconda posizione e nella descrizione aggiungo «Vestibilità indicativa». Costa come una copertina.</p>
+    <div class="fitinfo" id="fitInfo">Inserisci le misure in Carica (almeno ascella-ascella, lunghezza o manica).</div>
+    <button class="go" type="button" id="fitBtn" disabled>Crea foto vestibilità</button>
+    <span class="hint" id="fitHint"></span>
+  </section>
   <button class="go" id="toDesc" type="button">Avanti: scrivi la descrizione</button>
 </main>
 
@@ -169,7 +176,8 @@
         <label><span>Spalle</span><input type="number" inputmode="decimal" enterkeyhint="next" id="mShoulders" min="0" max="300" placeholder="cm"></label>
         <label><span>Ascella-ascella</span><input type="number" inputmode="decimal" enterkeyhint="next" id="mPit" min="0" max="300" placeholder="cm"></label>
         <label><span>Lunghezza</span><input type="number" inputmode="decimal" enterkeyhint="next" id="mLength" min="0" max="300" placeholder="cm"></label>
-        <label><span>Manica</span><input type="number" inputmode="decimal" enterkeyhint="done" id="mSleeve" min="0" max="300" placeholder="cm"></label>
+        <label><span>Manica</span><input type="number" inputmode="decimal" enterkeyhint="next" id="mSleeve" min="0" max="300" placeholder="cm"></label>
+        <label><span>Fondo (larghezza orlo)</span><input type="number" inputmode="decimal" enterkeyhint="done" id="mHem" min="0" max="300" placeholder="cm"></label>
       </div>
       <label class="toggle"><input type="checkbox" id="sizeChartOn" checked> Aggiungi la scheda misure alle foto (ultima foto)</label>
     </div>
@@ -458,6 +466,7 @@
 <script src="studio.js"></script>
 <script src="archive.js"></script>
 <script src="sizechart.js"></script>
+<script src="fit.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

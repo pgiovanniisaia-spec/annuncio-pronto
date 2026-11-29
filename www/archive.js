@@ -57,11 +57,13 @@
     if (!$("tab-box").hidden) render();
   }
   /** Mette una foto AI in prima posizione (copertina) nell'articolo. */
-  async function addCover(id, blob) {
+  async function addCover(id, blob, at) {
     const list = load(), e = list.find(x => x.id === id); if (!e || !blob) return;
     const old = [];
     for (let i = 0; i < (e.photos || 0); i++) { const b = await DB.get(id + ":" + i); if (b) old.push(b); }
-    const all = [blob].concat(old.slice(0, PHOTOS - 1));   // la copertina va prima, la scheda misure resta in fondo
+    const pos = Math.min(at || 0, old.length);
+    const all = old.slice(0, pos).concat([blob], old.slice(pos)).slice(0, PHOTOS);   // copertina prima (at=0), vestibilità seconda (at=1); la scheda misure resta in fondo
+    if (e.chart && all[all.length - 1] !== old[old.length - 1] && old.length) all[all.length - 1] = old[old.length - 1];
     for (let i = 0; i < all.length; i++) await DB.put(id + ":" + i, all[i]);
     e.photos = all.length; write(list);
     play();

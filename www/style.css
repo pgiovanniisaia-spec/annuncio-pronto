@@ -568,3 +568,5 @@ html.director-open{overflow:hidden}
 
 .boxwork{font-size:14px;padding:8px 10px;border-radius:10px;background:color-mix(in srgb, var(--accent) 12%, transparent)}
 .boxwork.err{background:#f6e3e0;color:#7a2a20}
+
+.fitinfo{font-size:14px;line-height:1.45;padding:10px 12px;border-radius:12px;background:color-mix(in srgb, var(--accent) 10%, transparent);margin:8px 0}

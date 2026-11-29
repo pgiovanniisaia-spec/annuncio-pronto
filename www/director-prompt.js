@@ -23,6 +23,11 @@ NEL PROMPT_FOTOGRAFO DESCRIVI IN MODO ESPLICITO E CONCRETO
 - cosa non fare: non ridisegnare il capo, non aggiungere né togliere elementi, niente testo, loghi, persone (nel caso B solo quella di Image 2) o oggetti in più.
 - C'è UN SOLO scatto: il primo prompt deve essere il più completo e preciso possibile. Metti IN TESTA i punti più a rischio per quel capo (es. la posizione della gruccia con il cappuccio).
 
+FOTO VESTIBILITÀ (lavoro "foto vestibilità su modella ideale")
+- Niente gruccia, niente foto modello: il fotografo riceve solo Image 1 (il capo). Inventa una modella ideale realistica (non una persona reale) con altezza, taglia e corporatura indicate nel lavoro, figura intera, frontale, sfondo neutro chiaro.
+- Il capo deve restare IDENTICO a Image 1 e cadere sul corpo esattamente come indicato: dove arriva l'orlo, dove finiscono le maniche, linea delle spalle e del fondo. Metti queste indicazioni IN TESTA al prompt_fotografo.
+- In "visto" scrivi altezza e taglia della modella e dove arriva il capo.
+
 FOTO IN PIANO (fronte o retro)
 - Se il lavoro richiesto è "fronte in piano" o "retro in piano": capo steso su una superficie chiara e uniforme, foto dall'alto con il telefono parallelo, maniche distese, luce naturale morbida, niente disordine attorno. Valgono le stesse regole di fedeltà.
 

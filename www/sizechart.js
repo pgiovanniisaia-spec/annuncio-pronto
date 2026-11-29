@@ -51,15 +51,17 @@
     if (m.pit) arrow(x, 540, 700, 996, 700);
     if (m.length) arrow(x, 600, 470, 600, 1650);
     if (m.sleeve) arrow(x, 1090, 412, 1290, 1200);
+    if (m.hem) arrow(x, 450, 1720, 1086, 1720);
     if (m.shoulders) pill(x, "Spalle " + fmt(m.shoulders), W / 2, 328);
     if (m.pit) pill(x, "Ascella-ascella " + fmt(m.pit), 790, 800);
     if (m.length) pill(x, "Lunghezza " + fmt(m.length), 600, 1300);
+    if (m.hem) pill(x, "Fondo " + fmt(m.hem), W / 2, 1720);
     if (m.sleeve) { x.save(); x.translate(1200, 840); x.rotate(Math.atan2(788, 200) - Math.PI / 2); pill(x, "Manica " + fmt(m.sleeve), 0, 0); x.restore(); }
 
     // riepilogo in basso
-    const rows = [["Spalle", m.shoulders], ["Ascella-ascella", m.pit], ["Lunghezza", m.length], ["Manica", m.sleeve]].filter(r => r[1]);
+    const rows = [["Spalle", m.shoulders], ["Ascella-ascella", m.pit], ["Lunghezza", m.length], ["Manica", m.sleeve], ["Fondo", m.hem]].filter(r => r[1]);
     x.font = "600 54px system-ui, -apple-system, Roboto, sans-serif"; x.fillStyle = INK; x.textAlign = "center";
-    x.fillText(rows.map(r => r[0] + " " + fmt(r[1])).join("   ·   "), W / 2, 1810, W - 120);
+    x.fillText(rows.map(r => r[0] + " " + fmt(r[1])).join("  ·  "), W / 2, 1830, W - 80);
     if (o && o.title) { x.font = "500 40px system-ui, -apple-system, Roboto, sans-serif"; x.fillStyle = "#4E6E62"; x.fillText(String(o.title).slice(0, 60), W / 2, 1900, W - 120); }
 
     return await new Promise(res => c.toBlob(res, "image/jpeg", 0.95));

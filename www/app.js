@@ -279,7 +279,7 @@ function fillTemplate(tpl, d) {
 }
 function currentFill() {
   const d = getDetails();
-  return { brand: d.brand, size: d.size, material: d.material, cond: d.cond, misure: S.cat === "Capispalla" ? measuresText() : "" };
+  return { brand: d.brand, size: d.size, material: d.material, cond: d.cond, misure: S.cat !== "Scarpe" ? measuresText() : "" };
 }
 function renderDescPreview() {
   const tpl = $("descTemplate").value.trim(), pv = $("descPreview");
@@ -295,7 +295,7 @@ function updateDescNow() {
   h.textContent = !n ? "Nessuna foto in Carica: aggiungi o riapri un articolo." : S.text ? `${n} foto · descrizione già scritta: puoi riscriverla col modello aggiornato.` : `${n} foto in Carica, descrizione ancora da scrivere.`;
 }
 section("misure", () => {
-  const ids = ["mShoulders", "mPit", "mLength", "mSleeve"];   // MEASURES è definito più sotto
+  const ids = ["mShoulders", "mPit", "mLength", "mSleeve", "mHem"];   // MEASURES è definito più sotto
   ids.forEach(id => $(id).addEventListener("input", sizeChartSoon));
   const sc = $("sizeChartOn");
   sc.checked = store.get("ll_size_chart", "1") === "1";
@@ -379,8 +379,8 @@ function setCategory(v) {
   $("measuresField").hidden = v === "Scarpe"; sizeChartSoon();
 }
 // ---------- dettagli: lettura e scrittura (anche dal servizio guidato) ----------
-const MEASURES = { shoulders: "mShoulders", pit: "mPit", length: "mLength", sleeve: "mSleeve" };
-const MEASURE_NAMES = { shoulders: "spalle", pit: "ascella-ascella", length: "lunghezza", sleeve: "manica" };
+const MEASURES = { shoulders: "mShoulders", pit: "mPit", length: "mLength", sleeve: "mSleeve", hem: "mHem" };
+const MEASURE_NAMES = { shoulders: "spalle", pit: "ascella-ascella", length: "lunghezza", sleeve: "manica", hem: "fondo (larghezza orlo)" };
 function getDetails() {
   const measures = {};
   for (const [k, id] of Object.entries(MEASURES)) { const v = $(id).value.trim(); if (v) measures[k] = v; }
@@ -841,7 +841,7 @@ function refresh() {
   const c = $("count"); const txt = `${n} / ${MAX}`;
   if (c.textContent !== txt) { c.textContent = txt; c.classList.remove("bump"); void c.offsetWidth; c.classList.add("bump"); }
   $("photoTools").hidden = !ready;
-  $("go").disabled = !n || S.writing; $("readyBtn").disabled = !n; updateFinish();
+  $("go").disabled = !n || S.writing; $("readyBtn").disabled = !n; updateFinish(); updateFitInfo();
   $("saveStock").disabled = !n || ready < n;
   if (studio) studio.sync();
   updateDescNow();
@@ -968,13 +968,13 @@ function browserDownload(blobs) { blobs.forEach((b, i) => downloadBlob(b, fname(
 function buildPrompt(n) {
   const TPL = store.get("ll_desc_template", "").trim();
   const brand = $("brand").value.trim(), size = $("size").value.trim(), notes = $("notes").value.trim();
-  const material = $("material").value.trim(), mis = S.cat === "Capispalla" ? measuresText() : "";
+  const material = $("material").value.trim(), mis = S.cat !== "Scarpe" ? measuresText() : "";
   return `Sei un venditore esperto su Vinted Italia. Ti mostro ${n} foto dello STESSO articolo usato da vendere.
 Categoria: ${S.cat}
 Marca indicata dal venditore: ${brand || "non indicata"}
 Taglia: ${size || "non indicata"}
 Materiale: ${material || "non indicato"}
-Misure: ${mis || "non indicate"}
+Misure: ${mis || "non indicate"}${fitText() ? "\nVestibilità calcolata dalle misure (indicativa): " + fitText() : ""}${S.fitPhoto ? "\nTra le foto c'è una foto vestibilità generata con AI su una modella ideale di " + S.fitPhoto + " cm." : ""}
 Condizioni: ${$("cond").value}
 Note del venditore: ${notes || "nessuna"}
 Tono: ${S.tone === "amichevole" ? "amichevole e caldo, come una persona reale, senza esagerare" : "essenziale e ordinato, frasi brevi"}
@@ -983,7 +983,7 @@ Regole:
 - Scrivi in italiano. Non inventare marca, materiale o misure: usali solo se indicati dal venditore o chiaramente leggibili in foto (logo, etichetta). Se un dettaglio non è certo, non scriverlo.
 - titolo: massimo 60 caratteri, con tipo di capo, colore, marca (se nota) e taglia (se nota). Niente emoji, niente maiuscolo.
 ${TPL ? "- descrizione: usa ESATTAMENTE il MODELLO DEL VENDITORE riportato più sotto. Copia il modello riga per riga, con le stesse righe, lo stesso ordine, le stesse parole fisse, le stesse emoji e gli stessi a-capo, e completa solo le parti da riempire (segnaposto tra graffe e voci come Colore, Composizione, Misure) con i dati dell'articolo o con quello che vedi in foto. Se un dato non è noto, togli quella riga. NON aggiungere introduzioni, frasi tue o righe vuote in più. Il tono richiesto qui sopra vale solo per titolo e controlli." : "descrizione: 4-8 righe. Prima cosa è, colore, stile e dettagli visibili; poi una riga \"Taglia: ...\" e una riga \"Condizioni: ...\" se note; includi i difetti indicati nelle note; chiudi con una frase cortese su spedizione o domande. Niente segnaposto tra parentesi."}
-- hashtag: da 4 a 6, minuscoli, senza spazi, pertinenti.
+${fitText() ? "- vestibilità: chiudi la descrizione con UNA riga «Vestibilità indicativa: …» riassunta dalla vestibilità calcolata (taglia, dove arriva su 160/170/180 cm, linea), anche se usi il modello del venditore" + (S.fitPhoto ? ", e aggiungi «(foto vestibilità generata con AI su modella ideale)»" : "") + ".\n" : ""}- hashtag: da 4 a 6, minuscoli, senza spazi, pertinenti.
 - controlli: cose da verificare prima di pubblicare (possibili macchie o segni visti in foto, marca non leggibile). Lista vuota se nulla.
 - box: per OGNI foto, nell'ordine, il riquadro che contiene l'intero articolo (per le scarpe tutto il paio visibile) come [x0,y0,x1,y1] con valori da 0 a 1 (0,0 in alto a sinistra). Se l'articolo riempie già la foto usa [0,0,1,1].
 
@@ -1037,7 +1037,7 @@ function errMsg(e, offline) {
 
 function fallbackText() {
   const brand = $("brand").value.trim(), size = $("size").value.trim(), notes = $("notes").value.trim();
-  const material = $("material").value.trim(), mis = S.cat === "Capispalla" ? measuresText() : "";
+  const material = $("material").value.trim(), mis = S.cat !== "Scarpe" ? measuresText() : "";
   const tipo = S.guidedTipo || { Scarpe: "Scarpe", Abbigliamento: "Capo", Capispalla: "Giacca" }[S.cat];
   const cond = $("cond").value;
   const tpl = store.get(DESC_KEY, "").trim();
@@ -1268,7 +1268,7 @@ function clearArticle() {
   $("reset").hidden = true;
   S.items.forEach(it => { it.ver++; it.el.remove(); });
   $("grid").classList.remove("sorting");
-  S.items = []; S.text = null; S.histId = null; S.archId = null; S.directorAnalysis = null;
+  S.items = []; S.text = null; S.histId = null; S.archId = null; S.fitPhoto = 0; S.directorAnalysis = null;
   ["brand", "size", "notes", "material", ...Object.values(MEASURES)].forEach(id => { $(id).value = ""; });
   ["brand", "size", "material"].forEach(id => markAuto(id, false));
   $("cond").value = "Ottime condizioni";
@@ -1385,6 +1385,71 @@ function directorRun(job) {
 }
 const record = r => ({ brief: r.brief, report: r.report, prompt: r.prompt, shots: r.shots, costs: r.costs });
 const costLine = c => `Claude ${(c.claude || 0).toLocaleString("it-IT", { maximumFractionDigits: 3 })} $ + OpenAI ${(c.openai || 0).toLocaleString("it-IT", { maximumFractionDigits: 3 })} $`;
+// ---------- vestibilità: calcolo dalle misure + foto AI su modella ideale (in sottofondo, come la copertina) ----------
+function fitSpec() { return window.LLFit && S.cat !== "Scarpe" ? window.LLFit.compute(getDetails().measures) : null; }
+function fitText() { const f = fitSpec(); return f ? f.text : ""; }
+function updateFitInfo() {
+  const box = $("fitInfo"), b = $("fitBtn"); if (!box) return;
+  const f = fitSpec();
+  box.textContent = f ? "📏 " + f.caption.replace("Vestibilità indicativa: ", "Veste circa così: ") + (f.byHeight ? " Su 160 / 170 / 180 cm: " + f.byHeight.map(x => x.at).join(" / ") + "." : "") + (f.line.length ? " Linea: " + f.line.map(x => x[0]).join(", ") + "." : "")
+    : "Inserisci le misure in Carica (almeno ascella-ascella, lunghezza o manica).";
+  b.disabled = !f || !S.items.some(i => !i.sizeChart);
+}
+function moveTo(it, pos) {
+  const i = S.items.indexOf(it); if (i < 0) return;
+  S.items.splice(i, 1); S.items.splice(Math.min(pos, S.items.length), 0, it);
+  S.items.forEach(x => $("grid").append(x.el));
+  refresh();
+}
+async function createFitPhoto() {
+  const f = fitSpec();
+  if (!f) return "Inserisci prima le misure in Carica.";
+  if (!apiKey) return "Per il regista serve la chiave Claude: aggiungila in Impostazioni.";
+  if (!openaiKey) return "Per il fotografo serve la chiave OpenAI: aggiungila in Impostazioni.";
+  const src = S.items.find(i => !i.sizeChart && !i.aiNative) || S.items.find(i => !i.sizeChart);
+  if (!src) return "Aggiungi prima una foto in Carica.";
+  if (!S.archId) S.archId = S.histId || ("a" + Date.now().toString(36));
+  const artId = S.archId, A = window.LLArchive;
+  const t = S.text || {}, d = getDetails();
+  const titolo = t.titolo || [S.guidedTipo || "Articolo", d.brand, d.size && "taglia " + d.size].filter(Boolean).join(" ");
+  const original = await originalBlob(src), info = knownInfo();
+  const lavoro = "foto vestibilità su modella ideale (NON copertina appesa, NON foto modello). " + f.brief;
+  if (A) { A.touch(artId, { titolo, descrizione: t.descrizione || "", hashtag: t.hashtag || [], status: "working", step: "Vestibilità: in coda…" }); A.play(); }
+  const job = async () => {
+    await coverSlot();
+    if (window.LLKeep) window.LLKeep.begin();
+    try {
+      const r = await directorAuto({ original, kind: "fit", lavoro, useRef: false, info }, step => A && A.touch(artId, { step: "Vestibilità: " + step }));
+      if (A) { await A.addCover(artId, r.blob, 1); A.touch(artId, { status: "ready", step: "" }); }
+      if (S.archId === artId && S.items.length < MAX) {      // articolo ancora aperto: la foto va in seconda posizione
+        const it = newItem(new File([r.blob], "vestibilita.png", { type: r.blob.type || "image/png" }), { noEnhance: true, aiNative: true, lockCrop: true });
+        it.edits.add("ai");
+        startItem(it);
+        if (S.histId) snapshotSoon(S.histId);
+        archiveSoon();
+        it.director = record(r);
+        moveTo(it, 1);
+        S.fitPhoto = f.height;
+      }
+      appToast("Foto vestibilità pronta ✓ (" + costLine(r.costs) + ")");
+    } catch (e) {
+      if (A) A.touch(artId, { status: "error", step: "vestibilità: " + ((e && e.message) || "errore") });
+      coverRetry.set(artId, () => { A && A.touch(artId, { status: "working", step: "Vestibilità: in coda…" }); job(); });
+      appToast("Foto vestibilità non riuscita: " + ((e && e.message) || "errore"));
+    } finally { coverFree(); if (window.LLKeep) window.LLKeep.end(); }
+  };
+  job();
+  return "Foto vestibilità in lavorazione nella scatola ⏳ Modella ideale di " + f.height + " cm. Puoi continuare: arriva in seconda posizione.";
+}
+section("vestibilità", () => {
+  ["mShoulders", "mPit", "mLength", "mSleeve", "mHem"].forEach(id => $(id).addEventListener("input", () => setTimeout(updateFitInfo, 0)));
+  $("fitBtn").addEventListener("click", async () => {
+    const b = $("fitBtn"); b.disabled = true;
+    try { $("fitHint").textContent = await createFitPhoto(); } catch (e) { $("fitHint").textContent = (e && e.message) || "Operazione non riuscita."; }
+    setTimeout(updateFitInfo, 1500);
+  });
+});
+
 function moveToFront(it) {
   const i = S.items.indexOf(it); if (i <= 0) return;
   S.items.splice(i, 1); S.items.unshift(it);
@@ -1420,7 +1485,7 @@ async function directorAuto(job, onStep) {
   if (!openaiKey) throw new Error("Per il fotografo serve la chiave OpenAI: aggiungila in Impostazioni.");
   const reference = job.useRef ? await window.LLStyleRef.get() : null;
   const costs = { claude: 0, openai: 0 };
-  const lavoro = LAVORI[job.kind || "cover"];
+  const lavoro = job.lavoro || LAVORI[job.kind || "cover"];
   onStep && onStep("Il regista studia il capo…");
   const b = await retryNet(() => director.brief({ original: job.original, reference, lavoro, info: job.info || knownInfo() }), onStep, "il regista");
   costs.claude += b.cost;
@@ -1604,7 +1669,7 @@ async function replaceGrid(entries) { return loadGrid(entries); }
 // sostituisce le foto della griglia; stored = foto finali dal Magazzino (già sistemate: nessuna nuova correzione)
 async function loadGrid(entries) {
   S.items.forEach(it => { it.ver++; it.el.remove(); });
-  S.items = []; S.text = null; S.histId = null; S.archId = null;
+  S.items = []; S.text = null; S.histId = null; S.archId = null; S.fitPhoto = 0;
   $("resText").hidden = true; $("out").innerHTML = "";
   $("status").classList.remove("err");
   const jobs = entries.slice(0, MAX).map((e, i) => {
