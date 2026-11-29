@@ -297,6 +297,9 @@ function updateDescNow() {
 section("misure", () => {
   const ids = ["mShoulders", "mPit", "mLength", "mSleeve", "mHem"];   // MEASURES è definito più sotto
   ids.forEach(id => $(id).addEventListener("input", sizeChartSoon));
+  $("mLength").addEventListener("input", () => setTimeout(showCut, 0));
+  document.querySelectorAll("#coatCut button").forEach(b => b.addEventListener("click", () => { S.cut = b.dataset.v; showCut(); sizeChartSoon(); }));
+  ["brand", "size"].forEach(id => { const el = $(id); if (el) el.addEventListener("input", () => { if (!(S.text && S.text.titolo)) sizeChartSoon(); }); });
   const sc = $("sizeChartOn");
   sc.checked = store.get("ll_size_chart", "1") === "1";
   sc.addEventListener("change", () => { store.set("ll_size_chart", sc.checked ? "1" : "0"); sizeChartSoon(); });
@@ -308,6 +311,16 @@ section("misure", () => {
 
 // ---------- scheda misure: immagine con sagoma e misure, sempre ultima foto, si aggiorna da sola ----------
 let chartTimer = 0, chartSeq = 0;
+// lunghezza del capo nella scheda: scelta a mano (S.cut) oppure dedotta dalla misura Lunghezza
+function coatCut() { return S.cut || (window.LLSizeChart ? window.LLSizeChart.guessCut($("mLength").value) : "medio"); }
+function showCut() { const v = coatCut(); document.querySelectorAll("#coatCut button").forEach(b => b.setAttribute("aria-pressed", String(b.dataset.v === v))); }
+// titolo dell'articolo per Vinted: quello scritto da Claude, altrimenti tipo + marca + taglia
+function chartTitle() {
+  if (S.text && S.text.titolo) return S.text.titolo;
+  const d = getDetails();
+  const tipo = S.guidedTipo || (S.cat === "Capispalla" ? "Capospalla" : "");
+  return [tipo, d.brand, d.size && "taglia " + d.size].filter(Boolean).join(" ");
+}
 function sizeChartSoon() { clearTimeout(chartTimer); chartTimer = setTimeout(updateSizeChart, 700); }
 async function updateSizeChart() {
   if (!window.LLSizeChart) return;
@@ -317,7 +330,7 @@ async function updateSizeChart() {
   const on = store.get("ll_size_chart", "1") === "1";
   const photos = S.items.filter(i => !i.sizeChart).length;
   if (!on || !photos || !Object.keys(m).length) { if (old) removeItem(old); return; }
-  const blob = await window.LLSizeChart.make({ measures: m, title: (S.text && S.text.titolo) || "" });
+  const blob = await window.LLSizeChart.make({ measures: m, title: chartTitle(), cut: coatCut() });
   if (my !== chartSeq || !blob) return;
   if (old) removeItem(old);
   if (S.items.length >= MAX) return;
@@ -1078,7 +1091,7 @@ on("go", async () => {
     ai.box.forEach((b, i) => { const it = ready[i]; if (it && !it.lockCrop && S.items.includes(it) && validBox(b)) { it.box = b; it.boxRot = it.rot; enqueue(() => renderItem(it)); } });
   }
   const text = ai && ai.titolo && ai.descrizione ? ai : fallbackText();
-  S.text = text;
+  S.text = text; sizeChartSoon();
   S.histId = saveHistory(text, S.histId);
   renderText(text, S.histId);
   snapshotSoon(S.histId); archiveSoon();
@@ -1166,6 +1179,7 @@ let editTimer = 0;
 function saveHistoryEditSoon(id, t) {
   if (!id || !stock) return;
   clearTimeout(editTimer);
+  sizeChartSoon();
   editTimer = setTimeout(() => { stock.patch(id, { titolo: t.titolo, descrizione: t.descrizione }); if (window.LLArchive && S.archId) window.LLArchive.patch(S.archId, { titolo: t.titolo, descrizione: t.descrizione }); }, 400);
 }
 function fmtDate(ms) {
@@ -1268,7 +1282,7 @@ function clearArticle() {
   $("reset").hidden = true;
   S.items.forEach(it => { it.ver++; it.el.remove(); });
   $("grid").classList.remove("sorting");
-  S.items = []; S.text = null; S.histId = null; S.archId = null; S.fitPhoto = 0; S.directorAnalysis = null;
+  S.items = []; S.text = null; S.histId = null; S.archId = null; S.fitPhoto = 0; S.cut = null; setTimeout(showCut, 0); S.directorAnalysis = null;
   ["brand", "size", "notes", "material", ...Object.values(MEASURES)].forEach(id => { $(id).value = ""; });
   ["brand", "size", "material"].forEach(id => markAuto(id, false));
   $("cond").value = "Ottime condizioni";
@@ -1669,7 +1683,7 @@ async function replaceGrid(entries) { return loadGrid(entries); }
 // sostituisce le foto della griglia; stored = foto finali dal Magazzino (già sistemate: nessuna nuova correzione)
 async function loadGrid(entries) {
   S.items.forEach(it => { it.ver++; it.el.remove(); });
-  S.items = []; S.text = null; S.histId = null; S.archId = null; S.fitPhoto = 0;
+  S.items = []; S.text = null; S.histId = null; S.archId = null; S.fitPhoto = 0; S.cut = null; setTimeout(showCut, 0);
   $("resText").hidden = true; $("out").innerHTML = "";
   $("status").classList.remove("err");
   const jobs = entries.slice(0, MAX).map((e, i) => {

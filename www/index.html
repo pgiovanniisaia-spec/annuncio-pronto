@@ -171,6 +171,12 @@
     </div>
     <div class="field"><label class="label" for="material">Materiale</label><input type="text" id="material" placeholder="es. 80% lana, 20% cashmere"></div>
     <div class="field" id="measuresField" hidden>
+      <span class="label">Lunghezza del capo (per la scheda misure)</span>
+      <div class="seg" id="coatCut" role="group" aria-label="Lunghezza del capo">
+        <button type="button" data-v="corto" aria-pressed="false">Corto</button>
+        <button type="button" data-v="medio" aria-pressed="true">Medio</button>
+        <button type="button" data-v="lungo" aria-pressed="false">Lungo</button>
+      </div>
       <span class="label">Misure in cm (facoltative)</span>
       <div class="mgrid">
         <label><span>Spalle</span><input type="number" inputmode="decimal" enterkeyhint="next" id="mShoulders" min="0" max="300" placeholder="cm"></label>
