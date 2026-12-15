@@ -95,7 +95,10 @@
     const preset = () => P.PRESETS[G.preset];
     const mains = () => G.shots.filter(s => s.kind === "main");
     const details = () => G.shots.filter(s => s.kind === "detail");
-    const stepOf = s => s.kind === "main" ? preset().steps.find(x => x.id === s.step) : preset().details.find(x => x.type === s.type);
+    const measureShots = () => G.shots.filter(s => s.kind === "measure");
+    const stepOf = s => s.kind === "main" ? preset().steps.find(x => x.id === s.step)
+      : s.kind === "measure" ? (preset().measureShots || []).find(x => x.role === s.role)
+      : preset().details.find(x => x.type === s.type);
     const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
     function save() {
       clearTimeout(saveTimer);
@@ -248,20 +251,24 @@
               <button type="button" class="linkbtn" data-act="shoot" data-uid="${s.uid}">Rifai</button><button type="button" class="linkbtn" data-act="remove" data-uid="${s.uid}">Togli</button></div>`).join("")}</div>
           ${G.detailPick ? detailPicker() : `<button type="button" class="btn" data-act="adddetail">+ Aggiungi dettaglio</button>`}
         </section>
+        ${measureSection()}
         <section class="g-step g-measures">
-          <div class="g-step-head"><span class="g-num">cm</span><div><strong>Misure (facoltative)</strong><small>Le metto nella descrizione.</small></div></div>
+          <div class="g-step-head"><span class="g-num">cm</span><div><strong>Misure (facoltative)</strong><small>Le metto nella descrizione solo dopo la tua conferma. Puoi anche scriverle a mano.</small></div></div>
           <div class="g-mgrid">${p.measures.map(m => `<label><span>${esc(m.label)}</span><input type="number" inputmode="decimal" min="0" max="300" data-measure="${m.id}" value="${esc((api.getDetails().measures || {})[m.id] || "")}" placeholder="cm"></label>`).join("")}</div>
         </section>`;
       const refHost = $g("gRefBox");
-      if (refHost && window.LLStyleRef) window.LLStyleRef.mount(refHost);
+      if (refHost && window.LLStyleRef) window.LLStyleRef.mount(refHost, api.coverStyle ? api.coverStyle() : "hang");
       const missing = ms.filter(s => s.status !== "ok").map(s => stepOf(s).short);
       $g("gFoot").innerHTML = `<button type="button" class="go" data-act="process" ${ok ? "" : "disabled"}>${G.photosOnly ? "Elabora le foto" : "Elabora e crea l'annuncio"}</button>
         <span class="hint">${ok ? (running ? "Sto già elaborando le prime foto in sottofondo…" : "Puoi aggiungere dettagli prima di continuare.") : "Mancano: " + missing.join(", ")}</span>`;
       fillThumbs();
-      // le misure si salvano nei Dettagli di Carica
+      // le misure si salvano nei Dettagli di Carica (un valore scritto a mano conferma anche la proposta)
       root.querySelectorAll("[data-measure]").forEach(inp => inp.addEventListener("change", () => {
-        const m = Object.assign({}, api.getDetails().measures || {}); m[inp.dataset.measure] = inp.value; api.setDetails({ measures: m }); save();
+        if (api.typedMeasure) api.typedMeasure(inp.dataset.measure, inp.value);
+        else { const m = Object.assign({}, api.getDetails().measures || {}); m[inp.dataset.measure] = inp.value; api.setDetails({ measures: m }); }
+        save();
       }));
+      if (api.decorateMeasures) api.decorateMeasures(root);
     }
     function detailPicker() {
       const p = preset(), t = G.detailPick && G.detailPick !== "*" ? p.details.find(d => d.type === G.detailPick) : null;
@@ -270,7 +277,7 @@
         <div class="g-btns"><button type="button" class="btn primary" data-act="shootdetail" data-type="${t.type}">📷 Scatta</button>
           <button type="button" class="btn" data-act="gallerydetail" data-type="${t.type}">Scegli dalla galleria</button></div>
         <button type="button" class="linkbtn" data-act="canceldetail">Annulla</button>`;
-      return `<div class="g-dpick">${p.details.map(d => `<button type="button" class="g-dtype" data-act="picktype" data-type="${d.type}">
+      return `<div class="g-dpick">${p.details.filter(d => !d.hidden).map(d => `<button type="button" class="g-dtype" data-act="picktype" data-type="${d.type}">
           <span class="g-ill tiny">${P.ILL[d.type] || ""}</span><span>${esc(d.title)}</span></button>`).join("")}</div>
         <button type="button" class="linkbtn" data-act="canceldetail">Annulla</button>`;
     }
@@ -334,7 +341,7 @@
     async function checkFraming(s, c, st) {
       try {
         const T = api.S(), tipo = preset().tipo.toLowerCase();
-        const r = await api.claude([toB64(c, 1024)], `Questa è la foto "${st.title}" di un ${tipo} da vendere su Vinted. Controlla l'inquadratura.`, 1000, {
+        const r = await api.claude([toB64(c, 1500)], `Questa è la foto "${st.title}" di un ${tipo} da vendere su Vinted. Controlla l'inquadratura.`, 1000, {
           name: "consegna_inquadratura", description: "Consegna il controllo dell'inquadratura.",
           input_schema: T.obj({
             capo: T.bool(`c'è il ${tipo} nella foto?`),
@@ -406,7 +413,8 @@
     // ---------- 3. elaborazione ----------
     function finalOrder() {
       const rank = s => (stepOf(s) || {}).order || 9;
-      return G.shots.filter(s => s.status === "ok").sort((a, b) => rank(a) - rank(b) || a.at - b.at);
+      // gli scatti misure servono solo a leggere i cm: non vanno tra le foto dell'annuncio
+      return G.shots.filter(s => s.status === "ok" && s.kind !== "measure").sort((a, b) => rank(a) - rank(b) || a.at - b.at);
     }
     function renderProcess() {
       const list = finalOrder(), labels = details().some(s => s.status === "ok" && stepOf(s).label);
@@ -436,7 +444,7 @@
       if (G.labelsState === "working") { G.labelsAgain = true; return; }
       G.labelsState = "working"; G.labelsAgain = false; render();
       try {
-        const imgs = []; for (const s of ls) { const c = await origCanvas(s); if (c) imgs.push(toB64(c, 1400)); }
+        const imgs = []; for (const s of ls) { const c = await origCanvas(s); if (c) imgs.push(toB64(c, 1500)); }
         const T = api.S();
         const r = await api.claude(imgs, `Sono foto delle etichette di un ${preset().tipo.toLowerCase()} (marca, taglia, composizione). Leggi SOLO ciò che è scritto davvero, senza inventare; usa una stringa vuota per ciò che non è leggibile.`, 1500, {
           name: "consegna_etichette", description: "Consegna i dati letti dalle etichette.",
@@ -602,6 +610,9 @@
           if (!ok && d.status === "empty") G.shots = G.shots.filter(x => x !== d);
           save(); render(); break;
         }
+        case "mshoot": case "mgallery": await captureMeasure(b.dataset.role, act === "mgallery"); break;
+        case "mread": if (s) readMeasure(s); break;
+        case "mremove": if (s) { dropShot(s); api.dropMeasureProposal && api.dropMeasureProposal(s.role); save(); render(); } break;
         case "remove": if (s) { G.shots = G.shots.filter(x => x !== s); ["orig", "ai", "prep"].forEach(k => DB.del(s.uid + ":" + k)); save(); render(); } break;
         case "process": startProcess(); break;
         case "back": G.stage = "steps"; save(); render(); break;
@@ -609,7 +620,7 @@
         case "useai": if (s) { s.choice = "ai"; G.reviewed[s.uid] = true; save(); next(); } break;
         case "keeporig": if (s) { s.choice = "local"; G.reviewed[s.uid] = true; save(); next(); } break;
         case "redoai": if (s) redoAi(s); break;
-        case "copy": { const ok = await api.copyText(); $g("gStatus").textContent = ok ? "Testo copiato ✓ Incollalo su Vinted." : "Copia non riuscita: apri in Carica e copia da lì."; break; }
+        case "copy": { const blk = api.copyBlock && api.copyBlock(); if (blk) { $g("gStatus").textContent = blk; break; } const ok = await api.copyText(); $g("gStatus").textContent = ok ? "Testo copiato ✓ Incollalo su Vinted." : "Copia non riuscita: apri in Carica e copia da lì."; break; }
         case "savephotos": $g("gStatus").textContent = "Salvo…"; $g("gStatus").textContent = await api.saveAll(); break;
         case "share": $g("gStatus").textContent = await api.shareAll(); break;
         case "tohome": hide(); await clearSession(); api.showTab("home"); api.onClose && api.onClose(); break;
@@ -629,8 +640,66 @@
     }
     function resumeWork() {
       if (G.stage === "process") { G.shots.forEach(s => { if (s.proc === "working" || s.proc === "queued") s.proc = "idle"; }); startProcess(); }
-      else if (G.stage === "steps") G.shots.forEach(s => { if (s.status === "ok" && s.proc !== "done") queue(s); else if (s.status === "checking" || s.status === "framing") s.status = "ok"; });
+      else if (G.stage === "steps") G.shots.forEach(s => { if (s.kind === "measure") return; if (s.status === "ok" && s.proc !== "done") queue(s); else if (s.status === "checking" || s.status === "framing") s.status = "ok"; });
+      // lettura misure interrotta (app chiusa): si rilegge
+      measureShots().filter(s => s.status === "reading").forEach(s => readMeasure(s));
       if (G.labelsState === "working") G.labelsState = null;
+    }
+
+    // ---------- scatti misure: una foto per misura, letta da Claude e proposta da confermare ----------
+    const mStatus = s => {
+      if (!s || s.status === "empty") return "Da fare";
+      if (s.status === "reading") return "Leggo il metro…";
+      const r = s.reading;
+      if (!r) return "Foto fatta";
+      if (r.tipo === "illeggibile") return r.nota || "Non riesco a leggere il metro: rifai la foto";
+      return `${r.tipo === "letta" ? "Letta" : "Stimata"}: ${String(r.valore_cm).replace(".", ",")} cm${r.tipo === "stimata" ? " ±" + String(r.margine_cm).replace(".", ",") : ""} · da confermare in Carica`;
+    };
+    function measureSection() {
+      const list = preset().measureShots || [];
+      if (!list.length) return "";
+      const done = list.filter(m => { const s = measureShots().find(x => x.role === m.role); return s && s.reading && s.reading.tipo !== "illeggibile"; }).length;
+      return `<section class="g-step g-mshots">
+          <div class="g-step-head"><span class="g-num">📏</span><div><strong>Misure dalle foto <small class="g-mcount">${done}/${list.length}</small></strong>
+            <small>${(preset().measureTips || []).map(esc).join(" ")} Leggo il metro e ti propongo le misure: le confermi tu.</small></div></div>
+          ${list.map(m => { const s = measureShots().find(x => x.role === m.role), r = s && s.reading, bad = r && r.tipo === "illeggibile";
+            return `<div class="g-mrow${bad ? " bad" : r ? " ok" : ""}" data-role="${m.role}">
+              <span class="g-ill tiny">${P.ILL["m_" + m.role] || ""}</span>
+              <div class="g-mtxt"><strong>${esc(m.title)}</strong><small>${esc(m.tips[0])}</small><small class="g-mst">${esc(mStatus(s))}</small></div>
+              <div class="g-mbtns">${s && s.status !== "empty" ? `${thumbHtml(s, "g-mini")}` : ""}
+                <button type="button" class="btn small${s ? "" : " primary"}" data-act="mshoot" data-role="${m.role}">${s ? "Rifai" : "📷 Scatta"}</button>
+                <button type="button" class="linkbtn" data-act="mgallery" data-role="${m.role}">Galleria</button>
+                ${s && s.status !== "reading" && bad && s.status === "ok" ? `<button type="button" class="linkbtn" data-act="mread" data-uid="${s.uid}">Rileggi</button>` : ""}
+                ${s ? `<button type="button" class="linkbtn" data-act="mremove" data-uid="${s.uid}">Togli</button>` : ""}</div></div>`; }).join("")}
+        </section>`;
+    }
+    async function captureMeasure(role, fromGallery) {
+      const m = (preset().measureShots || []).find(x => x.role === role); if (!m) return;
+      const shot = fromGallery ? await cam.pickFile(false) : await (cam.openLevel ? cam.openLevel({ title: m.title, hint: "Capo in piano, metro teso, telefono parallelo (bolla verde)" }) : cam.open({ title: m.title }));
+      if (!shot || !shot.blob) return;
+      let s = measureShots().find(x => x.role === role);
+      if (!s) { s = { uid: uid(), kind: "measure", role, status: "empty", issues: [], ai: "none", choice: "local", proc: "done", at: Date.now() }; G.shots.push(s); }
+      const c = await blobToCanvas(shot.blob, 1600);
+      await setBlob(s.uid + ":orig", await toBlob(c, "image/jpeg", 0.9));
+      await setBlob(s.uid + ":raw", shot.blob);           // originale integro: il ritaglio del metro si fa da qui
+      canv.set(s.uid, c);
+      Object.assign(s, { status: "ok", reading: null, sensorTilt: shot.sensorTilt, at: Date.now() });
+      save(); render();
+      return readMeasure(s);
+    }
+    async function readMeasure(s) {
+      const m = stepOf(s); if (!m) return;
+      if (!api.keys().claude || !api.readMeasure) { s.reading = { tipo: "illeggibile", valore_cm: 0, margine_cm: 0, nota: "Per leggere il metro serve la chiave Claude (Impostazioni)." }; save(); render(); return; }
+      s.status = "reading"; save(); render();
+      try {
+        const raw = await DB.get(s.uid + ":raw") || await DB.get(s.uid + ":orig");
+        s.reading = await api.readMeasure({ role: s.role, title: m.title, range: m.range, blob: raw, sensorTilt: s.sensorTilt });
+        if (s.reading.tipo !== "illeggibile") api.proposeMeasure(s.role, s.reading);
+      } catch (e) {
+        s.reading = { tipo: "illeggibile", valore_cm: 0, margine_cm: 0, nota: (e && e.message) || "Lettura non riuscita: riprova." };
+      }
+      s.status = "ok"; save(); render();
+      if (s.reading.tipo === "illeggibile") toast(m.title + ": " + s.reading.nota);
     }
 
     // ---------- scaletta modificabile ----------
@@ -689,7 +758,13 @@
       if (!G) { const saved = load(); if (saved) { G = saved; G.finalizing = false; G.writing = false; if (G.fields) api.setDetails(G.fields, G.fields._auto || []); api.setCategory(preset().cat); if (G.stage !== "ready") resumeWork(); } }
       show();
     }
-    return { open: newSession, resume: resumeSaved, start, cancel, session, setSteps, setPhotosOnly, init, get active() { return !!G; },
+    // i dati dell'articolo sono cambiati fuori dal servizio (es. misura confermata in Carica): salva subito
+    function touch() {
+      if (!G) return;
+      clearTimeout(saveTimer);                       // subito, senza attesa: l'app potrebbe essere chiusa a momenti
+      try { G.fields = api.getDetails(); localStorage.setItem(STATE_KEY, JSON.stringify(G)); } catch (_) {}
+    }
+    return { open: newSession, resume: resumeSaved, start, cancel, session, setSteps, setPhotosOnly, touch, init, get active() { return !!G; },
       hasSaved: () => { const s = load(); return !!(s && s.stage !== "ready" && s.stage !== "pick"); } };
   };
 })();

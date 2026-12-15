@@ -29,6 +29,12 @@
     lining: S(`<path d="M36 14l-14 8-6 54h26l2-46 16-10 16 10 2 46h26l-6-54-14-8"/><path d="M44 30l4 46M76 30l-4 46M52 26l8 6 8-6" opacity=".6"/><path d="M50 40l20 30M58 38l14 22M48 52l14 22" opacity=".35"/>`),
     pockets: S(`<rect x="22" y="18" width="76" height="56" rx="5" opacity=".45"/><path d="M34 46h30v18H34zM34 46l15 6 15-6"/><circle cx="82" cy="30" r="6"/><circle cx="82" cy="50" r="6"/><circle cx="80" cy="30" r="1"/><circle cx="84" cy="30" r="1"/>`),
     defect: S(`<rect x="14" y="14" width="70" height="56" rx="5" opacity=".45"/><circle cx="62" cy="44" r="18"/><path d="M75 57l20 20" stroke-width="5"/><path d="M56 38l10 10M66 38l-10 10" opacity=".8"/>`),
+    // scatti misure: dove va il metro (linea tratteggiata spessa) sul capo steso
+    m_length: S(`<g transform="translate(0 -4)" opacity=".55">${COAT_FLAT}</g><path d="M86 18v62" stroke-width="4" stroke-dasharray="5 3"/><path d="M82 18h8M82 80h8"/>`),
+    m_hem: S(`<g transform="translate(0 -4)" opacity=".55">${COAT_FLAT}</g><path d="M40 75h40" stroke-width="4" stroke-dasharray="5 3"/><path d="M40 71v8M80 71v8"/>`),
+    m_pit: S(`<g transform="translate(0 -4)" opacity=".55">${COAT_FLAT}</g><path d="M40 40h40" stroke-width="4" stroke-dasharray="5 3"/><path d="M40 36v8M80 36v8"/>`),
+    m_shoulders: S(`<g transform="translate(0 -4)" opacity=".55">${COAT_FLAT}</g><path d="M46 21h28" stroke-width="4" stroke-dasharray="5 3"/><path d="M46 17v8M74 17v8"/>`),
+    m_sleeve: S(`<g transform="translate(0 -4)" opacity=".55">${COAT_FLAT}</g><path d="M73 21l22 30" stroke-width="4" stroke-dasharray="5 3"/><path d="M70 24l6-5M92 54l6-5"/>`),
     tape: S(`<path d="M8 50h88v16H8z"/><path d="M18 50v7M28 50v5M38 50v7M48 50v5M58 50v7M68 50v5M78 50v7M88 50v5"/><circle cx="100" cy="40" r="16"/><circle cx="100" cy="40" r="4"/><path d="M20 30l30-14 30 14" opacity=".45"/>`)
   };
 
@@ -74,11 +80,27 @@
         { type: "lining", title: "Fodera", order: 6, tips: ["Apri il cappotto e mostra la fodera interna."] },
         { type: "pockets", title: "Tasche e bottoni", order: 6, tips: ["Un dettaglio ravvicinato di bottoni, tasche o cuciture."] },
         { type: "defect", title: "Difetto", order: 7, tips: ["Mostra bene eventuali segni, macchie o fili tirati: è più onesto e evita resi."] },
-        { type: "tape", title: "Foto con il metro", order: 8, tips: ["Metro steso lungo la misura (es. spalle o lunghezza)."] }
+        // sostituito dagli scatti misure qui sotto: resta solo per gli articoli già iniziati
+        { type: "tape", title: "Foto con il metro", order: 8, hidden: true, tips: ["Metro steso lungo la misura (es. spalle o lunghezza)."] }
       ],
+      // SCATTI MISURE: una foto per misura, ognuna col suo RUOLO (= chiave di MEASURES in app.js).
+      // Claude legge il metro e propone il valore; l'utente lo conferma. Non vanno tra le foto dell'annuncio.
+      measureShots: [
+        { role: "length", title: "Lunghezza totale", range: [40, 200],
+          tips: ["Metro dal punto più alto della spalla, vicino al collo, fino all'orlo in basso.", "Lo zero del metro sulla spalla, il numero letto sull'orlo."] },
+        { role: "hem", title: "Larghezza del fondo", range: [25, 120],
+          tips: ["Metro dritto lungo l'orlo in basso, da un lato all'altro.", "Capo chiuso e ben disteso."] },
+        { role: "pit", title: "Ascella-ascella", range: [30, 90],
+          tips: ["Metro da un'ascella all'altra, subito sotto le maniche.", "Capo chiuso, davanti in su."] },
+        { role: "shoulders", title: "Larghezza spalle", range: [28, 80],
+          tips: ["Metro da una cucitura della spalla all'altra, sul retro o sul davanti."] },
+        { role: "sleeve", title: "Lunghezza manica", range: [25, 100],
+          tips: ["Metro dalla cucitura della spalla fino al fondo del polsino, lungo la manica distesa."] }
+      ],
+      measureTips: ["Capo steso in piano.", "Metro teso, con i numeri ben visibili.", "Telefono parallelo al piano (bolla verde), dall'alto."],
       measures: [
         { id: "shoulders", label: "Spalle" }, { id: "pit", label: "Ascella-ascella" },
-        { id: "length", label: "Lunghezza" }, { id: "sleeve", label: "Manica" }
+        { id: "length", label: "Lunghezza" }, { id: "sleeve", label: "Manica" }, { id: "hem", label: "Fondo" }
       ],
       listing: {
         titleStyle: "Cappotto [Marca] [materiali principali] [taglia], es. «Cappotto Max Mara lana e cashmere IT52»",

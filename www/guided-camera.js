@@ -157,6 +157,10 @@
       });
     }
 
-    return { open, pickFile };
+    // scatti misure: qui la bolla serve (telefono parallelo al piano), quindi si usa la fotocamera
+    // guidata con anteprima; se il plugin non parte si ripiega sulla fotocamera normale.
+    async function openLevel(o) { return guidedOpen(Object.assign({ level: "flat", shape: "detail" }, o || {})); }
+
+    return { open, openLevel, pickFile };
   };
 })();

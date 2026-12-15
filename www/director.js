@@ -17,7 +17,7 @@
 
   async function toJpeg1024(blob, maxSide) {
     const bmp = window.LLImg ? await window.LLImg.decode(blob) : await createImageBitmap(blob, { imageOrientation: "from-image" });
-    const k = Math.min(1, (maxSide || 1024) / Math.max(bmp.width, bmp.height));
+    const k = Math.min(1, (maxSide || 1500) / Math.max(bmp.width, bmp.height));     // a Claude: circa 1500 px
     const c = document.createElement("canvas"); c.width = Math.round(bmp.width * k); c.height = Math.round(bmp.height * k);
     const x = c.getContext("2d"); x.imageSmoothingQuality = "high"; x.drawImage(bmp, 0, 0, c.width, c.height);
     if (bmp.close) bmp.close();

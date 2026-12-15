@@ -54,6 +54,8 @@ La barra in basso ha quattro schede. Le **Impostazioni** sono dietro l'ingranagg
 6. Marca, taglia e materiale vengono letti dalle etichette. Le foto vengono messe in ordine e titolo, descrizione e hashtag si scrivono da soli.
 7. Nella schermata **Annuncio pronto** tocca **Copia testo**, **Salva foto in ordine** (vanno nella Galleria, in una cartella con il titolo) oppure **Condividi**.
 
+**Misure dalle foto.** Nella scaletta c'è la sezione **Misure dalle foto**: 5 scatti (lunghezza totale, larghezza del fondo, ascella-ascella, spalle, manica). Stendi il capo, metti il metro teso sulla misura come nel disegno e scatta dall'alto con la bolla verde. Claude legge il metro e ti propone la misura in **Carica → Dettagli**: «Letta» oppure «Stimata ±X cm» (se il metro non arrivava fino in fondo). Tocca **✓** se è giusta o scrivi il valore corretto. Finché non confermi, la misura non va nell'annuncio e l'annuncio non si copia.
+
 Se chiudi l'app a metà, alla riapertura riprende da dove eri rimasto.
 
 Servono due chiavi, da inserire in **Impostazioni**: quella di **Anthropic** (testo, etichette, controllo dell'inquadratura) e quella di **OpenAI** (copertina e pulizia dello sfondo). Senza la chiave OpenAI puoi usare «Solo sistemazione locale», che è gratuita.
