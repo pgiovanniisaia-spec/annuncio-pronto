@@ -111,7 +111,9 @@
         if (!blob) throw new Error("Risposta di OpenAI senza immagine.");
         const usage = (j && j.usage) || null;
         const real = costFromUsage(usage);
-        return { blob, model, usage, cost: real != null ? real : estimateCost({ quality: o.quality, images: images.length }), estimated: real == null };
+        const cost = real != null ? real : estimateCost({ quality: o.quality, images: images.length });
+        try { window.dispatchEvent(new CustomEvent("ll-cost", { detail: { provider: "openai", usd: cost, tag: o.tag || null, what: "Fotografo" } })); } catch (_) {}
+        return { blob, model, usage, cost, estimated: real == null };
       }
       last = await errorFrom(res);
       const modelProblem = (res.status === 404 || res.status === 400 || res.status === 403) && /model/i.test(last.apiMessage || "");

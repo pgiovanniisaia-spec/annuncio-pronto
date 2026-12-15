@@ -399,6 +399,17 @@
     <button class="btn primary" id="saveSettings" type="button">Salva impostazioni</button>
     <div class="status" id="settingsStatus" role="status"></div>
   </section>
+  <section class="panel" id="backupPanel">
+    <div class="step"><h2>Backup e spazio</h2></div>
+    <span class="hint" id="storageInfo">Controllo lo spazio…</span>
+    <div class="toolbar">
+      <button class="btn primary" id="exportAll" type="button">Esporta tutto (ZIP)</button>
+      <button class="btn" id="importAll" type="button">Importa backup</button>
+    </div>
+    <span class="hint">Un unico file con articoli e foto (anche gli originali), Archivio, foto modello e impostazioni, da salvare su Drive o sul computer. Le foto non contengono la posizione GPS. Le <b>chiavi API non sono incluse</b>: dopo l'importazione su un altro telefono reinseriscile qui sopra. Dopo ogni esportazione, gli articoli venduti da più di 30 giorni tengono solo anteprima e dati: le foto grandi restano nel backup.</span>
+    <span class="hint" id="lastExport"></span>
+    <div class="status" id="backupStatus" role="status"></div>
+  </section>
   <section class="panel about">
     <h2>Informazioni sull'app</h2>
     <div class="aboutrow"><img src="logo.svg" alt="" width="56" height="56"><div><strong data-app-name></strong><span class="hint" id="appVersion"></span></div></div>
@@ -475,6 +486,7 @@
 <script src="director-ui.js"></script>
 <script src="presets.js"></script>
 <script src="stock.js"></script>
+<script src="backup.js"></script>
 <script src="quality.js"></script>
 <script src="guided-camera.js"></script>
 <script src="guided.js"></script>

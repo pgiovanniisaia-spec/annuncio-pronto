@@ -290,7 +290,8 @@
       const c = await blobToCanvas(shot.blob, 1600);
       const jpg = await toBlob(c, "image/jpeg", 0.92);
       await setBlob(s.uid + ":orig", jpg);
-      await setBlob(s.uid + ":raw", shot.blob);            // originale integro: è quello che va all'AI
+      // originale: JPEG a piena qualità senza GPS/EXIF (anche da HEIC) — è quello che va all'AI
+      await setBlob(s.uid + ":raw", window.LLImg ? await window.LLImg.toJpeg(shot.blob, 4096, 0.95) : shot.blob);
       await DB.del(s.uid + ":ai"); await DB.del(s.uid + ":ai2"); await DB.del(s.uid + ":prep");
       canv.set(s.uid, c);
       Object.assign(s, { status: "checking", issues: [], accepted: false, framing: null, ai: "none", aiErr: "", choice: null, proc: "idle", at: Date.now(), box: null, tilt: null });
@@ -681,7 +682,8 @@
       if (!s) { s = { uid: uid(), kind: "measure", role, status: "empty", issues: [], ai: "none", choice: "local", proc: "done", at: Date.now() }; G.shots.push(s); }
       const c = await blobToCanvas(shot.blob, 1600);
       await setBlob(s.uid + ":orig", await toBlob(c, "image/jpeg", 0.9));
-      await setBlob(s.uid + ":raw", shot.blob);           // originale integro: il ritaglio del metro si fa da qui
+      // originale senza GPS/EXIF a piena qualità: il ritaglio del metro si fa da qui
+      await setBlob(s.uid + ":raw", window.LLImg ? await window.LLImg.toJpeg(shot.blob, 4096, 0.95) : shot.blob);
       canv.set(s.uid, c);
       Object.assign(s, { status: "ok", reading: null, sensorTilt: shot.sensorTilt, at: Date.now() });
       save(); render();

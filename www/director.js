@@ -29,9 +29,9 @@
 
     // ogni chiamata al regista passa da claude-call.js: tool use con schema rigoroso, 4000 token,
     // ripetizioni automatiche e parser tollerante come ultima rete (nessun JSON.parse di testo libero)
-    async function claude(images, prompt, tool, validate) {
+    async function claude(images, prompt, tool, validate, tag) {
       const r = await window.LLClaude.callTool({ key: cfg.claudeKey(), model: cfg.directorModel(), system: P.SYSTEM,
-        images, prompt, tool, maxTokens: 4000, validate, what: "Il regista" });
+        images, prompt, tool, maxTokens: 4000, validate, what: "Il regista", tag });
       return { json: r.input, cost: r.cost };
     }
 
@@ -41,7 +41,7 @@
       if (o.reference) imgs.push(await toJpeg1024(o.reference));
       const text = P.briefRequest({ lavoro: o.lavoro, hasRef: !!o.reference, info: o.info || {}, previous: o.previous || null, correction: o.correction || "" });
       // o.validate (facoltativo): controllo in più sul brief, es. copertina in piano senza gruccia
-      const r = await claude(imgs, text, P.BRIEF_TOOL, x => window.LLClaude.need(x, ["visto", "sintesi", "prompt_fotografo", "checklist"]) || (o.validate ? o.validate(x) : ""));
+      const r = await claude(imgs, text, P.BRIEF_TOOL, x => window.LLClaude.need(x, ["visto", "sintesi", "prompt_fotografo", "checklist"]) || (o.validate ? o.validate(x) : ""), o.tag);
       const b = r.json;
       b.sintesi = Array.isArray(b.sintesi) ? b.sintesi : [];
       b.checklist = Array.isArray(b.checklist) ? b.checklist : [];
@@ -52,14 +52,14 @@
     async function shoot(o) {
       try {
         return await AI.editImage({ image: o.original, reference: o.reference || null, prompt: o.prompt,
-          apiKey: cfg.openaiKey(), model: cfg.imgModel(), quality: cfg.imgQuality(), size: cfg.imgSize() });
+          apiKey: cfg.openaiKey(), model: cfg.imgModel(), quality: cfg.imgQuality(), size: cfg.imgSize(), tag: o.tag });
       } catch (e) { throw new Error(AI.errorText(e)); }
     }
     // ---- controllo del regista ----
     async function check(o) {
       const imgs = [await toJpeg1024(o.original), await toJpeg1024(o.result)];
       const r = await claude(imgs, P.checkRequest({ lavoro: o.lavoro, prompt: o.prompt, checklist: o.brief.checklist, analisi: o.brief.analisi }), P.CHECK_TOOL,
-        x => (typeof x.approvata !== "boolean" ? 'il campo "approvata" manca' : !Array.isArray(x.controlli) || !x.controlli.length ? 'il campo "controlli" è vuoto' : (!x.approvata && !(x.prompt_corretto || "").trim()) ? 'manca "prompt_corretto"' : ""));
+        x => (typeof x.approvata !== "boolean" ? 'il campo "approvata" manca' : !Array.isArray(x.controlli) || !x.controlli.length ? 'il campo "controlli" è vuoto' : (!x.approvata && !(x.prompt_corretto || "").trim()) ? 'manca "prompt_corretto"' : ""), o.tag);
       const c = r.json || {};
       c.controlli = Array.isArray(c.controlli) ? c.controlli : [];
       c.problemi = Array.isArray(c.problemi) ? c.problemi : [];

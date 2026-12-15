@@ -128,14 +128,85 @@
       im.src = u;
     });
   }
-  /** Apre un'immagine: createImageBitmap, poi <img>. Errore con code "badimage" se non si apre. */
+  // HEIC/HEIF (foto di iPhone e di alcuni Android): il telefono non le apre nella pagina, quindi si
+  // convertono in JPEG con heic2any (vendor/heic2any.min.js, ~1,3 MB, caricato solo quando serve).
+  async function isHeic(blob) {
+    if (/hei[cf]/i.test(blob.type || "") || /\.hei[cf]$/i.test(blob.name || "")) return true;
+    try {
+      var head = new Uint8Array(await blob.slice(0, 16).arrayBuffer());
+      var brand = String.fromCharCode.apply(null, head.slice(4, 12));
+      return /^ftyp(heic|heix|hevc|hevx|heim|heis|mif1|msf1)/.test(brand);
+    } catch (_) { return false; }
+  }
+  var heicLib = null;
+  function loadHeic() {
+    if (window.heic2any) return Promise.resolve(window.heic2any);
+    return heicLib || (heicLib = new Promise(function (res, rej) {
+      var s = document.createElement("script"); s.src = "vendor/heic2any.min.js";
+      s.onload = function () { window.heic2any ? res(window.heic2any) : rej(new Error("heic2any")); };
+      s.onerror = function () { heicLib = null; rej(new Error("heic2any non caricato")); };
+      document.head.appendChild(s);
+    }));
+  }
+  async function heicToJpeg(blob) {
+    var conv = await loadHeic();
+    var out = await conv({ blob: blob, toType: "image/jpeg", quality: 0.95 });
+    return Array.isArray(out) ? out[0] : out;
+  }
+  /** Apre un'immagine: createImageBitmap, poi <img>, poi (HEIC) conversione. Errore con code "badimage" se non si apre. */
   async function decode(blob, opts) {
     if (!blob || !blob.size) throw badImage("file vuoto");
     var first = "";
     try { return await createImageBitmap(blob, Object.assign({ imageOrientation: "from-image" }, opts || {})); }
     catch (e) { first = e && e.message || String(e); }
-    try { return await viaImg(blob); }
-    catch (_) { throw badImage((blob.type || "formato sconosciuto") + ", " + first); }
+    try { return await viaImg(blob); } catch (_) {}
+    if (await isHeic(blob)) {
+      try { var j = await heicToJpeg(blob); return await createImageBitmap(j, Object.assign({ imageOrientation: "from-image" }, opts || {})); }
+      catch (e2) { first += " · HEIC: " + (e2 && e2.message || e2); }
+    }
+    throw badImage((blob.type || "formato sconosciuto") + ", " + first);
+  }
+  /**
+   * Foto in entrata → JPEG pulito: orientamento applicato (EXIF), lato lungo al massimo `maxSide`,
+   * qualità alta, SENZA dati EXIF né posizione GPS (il canvas non li copia). HEIC compresi.
+   */
+  async function toJpeg(blob, maxSide, quality) {
+    var bmp = await decode(blob);
+    var M = maxSide || 4096, w0 = bmp.width, h0 = bmp.height, k = Math.min(1, M / Math.max(w0, h0));
+    var c = document.createElement("canvas"); c.width = Math.max(1, Math.round(w0 * k)); c.height = Math.max(1, Math.round(h0 * k));
+    var x = c.getContext("2d"); x.imageSmoothingQuality = "high"; x.drawImage(bmp, 0, 0, c.width, c.height);
+    if (bmp.close) bmp.close();
+    var out = await new Promise(function (r) { c.toBlob(r, "image/jpeg", quality || 0.95); });
+    if (!out) throw badImage("conversione JPEG");
+    return out;
+  }
+  /** Toglie i blocchi EXIF/XMP (APP1) da un JPEG senza ricodificarlo: niente GPS nei file esportati. */
+  function stripJpegMeta(bytes) {
+    var u = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+    if (u[0] !== 0xFF || u[1] !== 0xD8) return u;
+    var parts = [u.subarray(0, 2)], i = 2;
+    while (i + 4 <= u.length && u[i] === 0xFF) {
+      var m = u[i + 1];
+      if (m === 0xDA) break;                           // inizio dei dati dell'immagine: il resto si copia così com'è
+      var len = (u[i + 2] << 8) | u[i + 3];
+      if (m !== 0xE1) parts.push(u.subarray(i, i + 2 + len));   // APP1 = Exif/XMP (GPS): tolto
+      i += 2 + len;
+    }
+    parts.push(u.subarray(i));
+    var n = 0; parts.forEach(function (p) { n += p.length; });
+    var out = new Uint8Array(n), o = 0; parts.forEach(function (p) { out.set(p, o); o += p.length; });
+    return out;
+  }
+  /** true se nel JPEG c'è un blocco Exif con la posizione GPS (per i controlli). */
+  function hasGps(bytes) {
+    var u = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes), i = 2;
+    while (i + 4 <= u.length && u[i] === 0xFF) {
+      var m = u[i + 1], len = (u[i + 2] << 8) | u[i + 3];
+      if (m === 0xDA) break;
+      if (m === 0xE1) for (var j = i + 4; j < i + 2 + len - 1; j++) if ((u[j] === 0x88 && u[j + 1] === 0x25) || (u[j] === 0x25 && u[j + 1] === 0x88)) return true;
+      i += 2 + len;
+    }
+    return false;
   }
   /** true se il blob si apre (per controllare le foto salvate). */
   async function canOpen(blob) {
@@ -168,5 +239,5 @@
     }
     return pickFile();
   }
-  window.LLImg = { decode: decode, canOpen: canOpen, pick: pick, badImage: badImage };
+  window.LLImg = { decode: decode, canOpen: canOpen, pick: pick, badImage: badImage, toJpeg: toJpeg, stripJpegMeta: stripJpegMeta, hasGps: hasGps, isHeic: isHeic };
 })();

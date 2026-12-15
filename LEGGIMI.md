@@ -38,6 +38,13 @@ La barra in basso ha quattro schede. Le **Impostazioni** sono dietro l'ingranagg
 4. **Magazzino** — tutti gli articoli salvati con foto e stato (**Da pubblicare**, **Pubblicato**, **Venduto**).
    Tocca un articolo per cambiare lo stato, **Riapri** (torna in Carica con foto e testo), **Copia testo** o **Elimina**.
 
+## Foto al sicuro e backup
+- Ogni foto che carichi (anche **HEIC** dell'iPhone) viene salvata come JPEG dritto **senza la posizione GPS**. L'originale non viene mai sovrascritto: le foto sistemate e quelle fatte con l'AI sono versioni a parte.
+- Se chiudi l'app con un articolo aperto in **Carica**, alla riapertura lo ritrovi con foto, dati e testo.
+- In **Impostazioni → Backup e spazio**: **Esporta tutto (ZIP)** salva in un unico file articoli, foto, Archivio, foto modello e impostazioni (senza chiavi API e senza GPS). Su un altro telefono usa **Importa backup**, poi reinserisci le chiavi.
+- Dopo ogni esportazione, gli articoli **venduti da più di 30 giorni** tengono solo anteprima e dati: le foto grandi restano nel file di backup.
+- In **Magazzino** vedi quanto è costato ogni articolo in AI (Claude + OpenAI).
+
 ## Servizio guidato: un cappotto in pochi tocchi
 1. In **Carica** scegli **Cappotto**, controlla gli scatti da fare e tocca **Inizia gli scatti**.
 2. Segui la scaletta. Per ogni passo puoi usare **Scatta** o **Scegli dalla galleria**:

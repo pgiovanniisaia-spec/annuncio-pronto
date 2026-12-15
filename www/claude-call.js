@@ -75,7 +75,15 @@
    * @returns {Promise<{input:object, cost:number, attempts:number, repaired:boolean}>}
    *   Errore finale: e.code = "badresponse", e.raw = risposta grezza (per "Dettagli tecnici").
    */
+  // ogni chiamata comunica il suo costo all'app (registro costi per articolo); o.tag = articolo a cui attribuirlo
+  function reportCost(o, cost) {
+    try { if (cost > 0) window.dispatchEvent(new CustomEvent("ll-cost", { detail: { provider: "claude", usd: cost, tag: o.tag || null, what: o.what || "Claude" } })); } catch (_) {}
+  }
   async function callTool(o) {
+    try { const r = await callToolInner(o); reportCost(o, r.cost); return r; }
+    catch (e) { reportCost(o, e && e.cost); throw e; }
+  }
+  async function callToolInner(o) {
     const what = o.what || "Claude";
     if (!o.key) { const e = new Error("Serve la chiave Claude: aggiungila in Impostazioni."); e.code = "nokey"; throw e; }
     const tool = Object.assign({}, o.tool, { strict: true });

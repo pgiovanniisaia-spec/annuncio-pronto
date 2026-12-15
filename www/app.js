@@ -9,6 +9,9 @@ const AI_PHOTOS = 5;     // foto inviate a Claude (le prime)
 const WORK_SIDE = 1500;  // larghezza di decodifica della copia di lavoro
 // misure (id dei campi): definite qui in cima perché il codice d'avvio (es. anteprima della descrizione) le usa subito
 const MEASURES = { shoulders: "mShoulders", pit: "mPit", length: "mLength", sleeve: "mSleeve", hem: "mHem" };
+// articolo aperto salvato da solo (bozza): usati da refresh(), che gira già all'avvio
+const DRAFT_KEY = "ll_draft";
+let draftTimer = 0, draftRestoring = false, draftSaving = false;
 const MEASURE_NAMES = { shoulders: "spalle", pit: "ascella-ascella", length: "lunghezza", sleeve: "manica", hem: "fondo (larghezza orlo)" };
 const S = { items: [], cat: "Scarpe", tone: "amichevole", fmt: "34", writing: false, text: null, histId: null };
 let nextId = 1;
@@ -131,6 +134,7 @@ function showTab(name) {
     if (b.dataset.tab === name) b.setAttribute("aria-current", "page"); else b.removeAttribute("aria-current");
   });
   if (name === "settings") {
+    showStorage();
     $("apiKey").value = apiKey; segSet("model", model); $("settingsStatus").textContent = "";
     $("openaiKey").value = openaiKey; $("imgModel").value = imgModel; segSet("imgQuality", imgQuality);
   }
@@ -628,7 +632,16 @@ function newItem(file, props) {
 }
 function startItem(it) {
   S.items.push(it); makeTile(it);
-  return enqueue(() => prepare(it).then(() => { drawTile(it, rotated(it.src, it.rot)); return renderItem(it); })).catch(() => failTile(it));
+  return enqueue(() => cleanIncoming(it).then(() => prepare(it)).then(() => { drawTile(it, rotated(it.src, it.rot)); return renderItem(it); })).catch(() => failTile(it));
+}
+// foto in entrata (galleria o fotocamera): JPEG dritto, senza GPS né EXIF, anche se era HEIC.
+// Diventa l'ORIGINALE dell'articolo (rawFile): non viene mai sovrascritto, le altre sono versioni collegate.
+async function cleanIncoming(it) {
+  if (!it.incoming || !window.LLImg) return;
+  it.incoming = false;
+  const j = await window.LLImg.toJpeg(it.file, 4096, 0.95);
+  const name = String(it.file.name || "foto").replace(/\.[^.]*$/, "") + ".jpg";
+  it.file = it.rawFile = new File([j], name, { type: "image/jpeg" });
 }
 function addFiles(list) {
   // Su Android il selettore spesso restituisce file senza tipo, o con tipo generico
@@ -641,7 +654,7 @@ function addFiles(list) {
   $("status").classList.remove("err");
   for (const f of files) {
     if (S.items.length >= MAX) { skipped++; continue; }
-    startItem(newItem(f));
+    startItem(newItem(f, { incoming: true }));
   }
   refresh(); sizeChartSoon();   // la scheda misure torna in fondo
   if (skipped) setStatus(`Massimo ${MAX} foto: ${skipped} non aggiunte.`, true);
@@ -1008,6 +1021,7 @@ function removeItem(it) {
   refresh();
 }
 function refresh() {
+  if (typeof draftSoon === "function") draftSoon();
   S.items.forEach(it => { if (!it.el.classList.contains("failed")) it.badge.textContent = it.orig ? "Originale" : label(it); });
   const n = S.items.length, ready = S.items.filter(i => i.proc && !i.el.classList.contains("working")).length;
   const c = $("count"); const txt = `${n} / ${MAX}`;
@@ -1041,6 +1055,14 @@ function photosReady() {
   if (!ok.length) { setStatus("Nessuna foto da salvare.", true); return false; }
   if (ok.some(i => i.el.classList.contains("working") || !i.outPromise)) { setStatus("Aspetta un attimo: sto ancora sistemando le foto.", true); return false; }
   return true;
+}
+// foto finali + originale collegato per quelle sistemate a mano o fatte con l'AI (non la scheda misure)
+async function orderedVersions() {
+  const ok = S.items.filter(i => !i.el.classList.contains("failed"));
+  const finals = await Promise.all(ok.map(i => i.outPromise));
+  const origs = ok.map(i => (!i.sizeChart && i.rawFile && (i.aiNative || (i.edits && i.edits.size))) ? i.rawFile : null);
+  const keep = finals.map((b, k) => !!b);
+  return { finals: finals.filter((b, k) => keep[k]), origs: origs.filter((b, k) => keep[k]) };
 }
 async function orderedBlobs() {
   const ok = S.items.filter(i => !i.el.classList.contains("failed"));
@@ -1330,9 +1352,27 @@ function coverThumb() {
   const c = document.createElement("canvas"); c.width = 96; c.height = Math.round(96 * it.cv.height / it.cv.width);
   try { c.getContext("2d").drawImage(it.proc || it.cv, 0, 0, c.width, c.height); return c.toDataURL("image/jpeg", 0.7); } catch (_) { return ""; }
 }
+// ---------- costo AI per articolo: ogni chiamata a Claude e OpenAI manda un evento "ll-cost" ----------
+// Registro in localStorage "ll_costs": { <chiave articolo>: { claude, openai, calls, last } }. La chiave è
+// S.archId (la stessa dell'Archivio); il Magazzino la conserva nell'articolo (archId) e mostra il totale.
+const COST_KEY = "ll_costs";
+function articleKey() { if (!S.archId) S.archId = S.histId ? String(S.histId) : ("a" + Date.now().toString(36)); return S.archId; }
+function costLedger() { try { return JSON.parse(store.get(COST_KEY, "{}")) || {}; } catch (_) { return {}; } }
+section("costi per articolo", () => {
+  window.addEventListener("ll-cost", e => {
+    const d = e.detail || {}; if (!(d.usd > 0)) return;
+    const key = d.tag || articleKey(), L = costLedger(), c = L[key] || { claude: 0, openai: 0, calls: 0 };
+    c[d.provider === "openai" ? "openai" : "claude"] += d.usd; c.calls++; c.last = Date.now();
+    L[key] = c;
+    const keys = Object.keys(L);                       // si tengono gli ultimi 400 articoli
+    if (keys.length > 400) keys.sort((a, b) => (L[a].last || 0) - (L[b].last || 0)).slice(0, keys.length - 400).forEach(k => delete L[k]);
+    store.set(COST_KEY, JSON.stringify(L));
+    if (stock && currentTab === "stock") stock.render();
+  });
+});
 function saveHistory(t, id) {
   if (!stock) return id || null;
-  return stock.upsert({ id: id || undefined, cat: S.cat, tipo: S.guidedTipo || undefined, photosOnly: false,
+  return stock.upsert({ id: id || undefined, archId: articleKey(), cat: S.cat, tipo: S.guidedTipo || undefined, photosOnly: false,
     titolo: t.titolo, descrizione: t.descrizione, hashtag: t.hashtag || [], controlli: t.controlli || [],
     thumb: coverThumb() || undefined, details: getDetails() });
 }
@@ -1341,6 +1381,7 @@ function saveHistoryEditSoon(id, t) {
   if (!id || !stock) return;
   clearTimeout(editTimer);
   sizeChartSoon();
+  draftSoon();
   editTimer = setTimeout(() => { stock.patch(id, { titolo: t.titolo, descrizione: t.descrizione }); if (window.LLArchive && S.archId) window.LLArchive.patch(S.archId, { titolo: t.titolo, descrizione: t.descrizione }); }, 400);
 }
 function fmtDate(ms) {
@@ -1380,28 +1421,29 @@ function snapshotSoon(id) {
   const tick = async () => {
     const busy = queue.length || active || S.items.some(i => i.el.classList.contains("working") || !i.outPromise);
     if (busy && Date.now() - t0 < 60000) { snapTimer = setTimeout(tick, 600); return; }
-    try { await stock.savePhotos(id, await orderedBlobs()); } catch (_) {}
+    try { const v = await orderedVersions(); await stock.savePhotos(id, v.finals, v.origs); } catch (_) {}
   };
   snapTimer = setTimeout(tick, 600);
 }
 async function saveStockNow(extra) {
   if (!stock || !photosReady()) return null;
-  const id = stock.upsert(Object.assign({ id: S.histId || undefined, cat: S.cat, photosOnly: !S.text, thumb: coverThumb() || undefined, details: getDetails() },
+  const id = stock.upsert(Object.assign({ id: S.histId || undefined, archId: articleKey(), cat: S.cat, photosOnly: !S.text, thumb: coverThumb() || undefined, details: getDetails() },
     S.text ? { titolo: S.text.titolo, descrizione: S.text.descrizione, hashtag: S.text.hashtag || [] } : {}, extra || {}));
   S.histId = id;
-  await stock.savePhotos(id, await orderedBlobs());
+  { const v = await orderedVersions(); await stock.savePhotos(id, v.finals, v.origs); }
   return id;
 }
 // riapre un articolo del Magazzino in Carica: foto finali (già sistemate), dettagli e testo
-async function reopenArticle(e, blobs) {
+async function reopenArticle(e, blobs, origs) {
   clearMeasureProposals();
   showTab("home");
   window.scrollTo({ top: 0 });
-  await loadGrid(blobs.map((b, i) => ({ blob: b, name: fname(i), stored: true })));
+  // foto finali così come sono; dove c'è l'originale collegato torna anche «Originale» (e va all'AI)
+  await loadGrid(blobs.map((b, i) => Object.assign({ blob: b, name: fname(i), stored: true }, origs && origs[i] ? { rawBlob: origs[i], origBlob: origs[i] } : {})));
   if (["Scarpe", "Abbigliamento", "Capispalla"].includes(e.cat)) setCategory(e.cat);
   ["brand", "size", "material", "notes", ...Object.values(MEASURES)].forEach(id => { $(id).value = ""; });
   if (e.details) setDetails(e.details);
-  S.histId = e.id;
+  S.histId = e.id; S.archId = e.archId || null;
   if (e.descrizione) {
     S.text = { titolo: e.titolo, descrizione: e.descrizione, hashtag: e.hashtag || [], controlli: [] };
     $("resText").hidden = false; renderText(S.text, e.id, e.date);
@@ -1445,7 +1487,7 @@ function clearArticle() {
   S.items.forEach(it => { it.ver++; it.el.remove(); });
   $("grid").classList.remove("sorting");
   S.items = []; S.text = null; S.histId = null; S.archId = null; S.fitPhoto = 0; S.cut = null; setTimeout(showCut, 0); S.directorAnalysis = null;
-  clearMeasureProposals();
+  clearMeasureProposals(); clearDraft();
   ["brand", "size", "notes", "material", ...Object.values(MEASURES)].forEach(id => { $(id).value = ""; });
   ["brand", "size", "material"].forEach(id => markAuto(id, false));
   $("cond").value = "Ottime condizioni";
@@ -1619,7 +1661,7 @@ async function createFitPhoto() {
     await coverSlot();
     if (window.LLKeep) window.LLKeep.begin();
     try {
-      const r = await directorAuto({ original, kind: "fit", lavoro, useRef: false, info }, step => A && A.touch(artId, { step: "Vestibilità: " + step }));
+      const r = await directorAuto({ original, kind: "fit", lavoro, useRef: false, info, tag: artId }, step => A && A.touch(artId, { step: "Vestibilità: " + step }));
       if (A) { await A.addCover(artId, r.blob, 1); A.touch(artId, { status: "ready", step: "" }); }
       if (S.archId === artId && S.items.length < MAX) {      // articolo ancora aperto: la foto va in seconda posizione
         const it = newItem(new File([r.blob], "vestibilita.png", { type: r.blob.type || "image/png" }), { noEnhance: true, aiNative: true, lockCrop: true });
@@ -1689,17 +1731,18 @@ async function directorAuto(job, onStep) {
   const lavoro = lavoroOf(Object.assign({}, job, { style }));
   const validate = isFlatJob(Object.assign({}, job, { style })) ? flatPromptProblem : null;
   onStep && onStep("Il regista studia il capo…");
-  const b = await retryNet(() => director.brief({ original: job.original, reference, lavoro, info: job.info || knownInfo(), validate }), onStep, "il regista");
+  const tag = job.tag || articleKey();            // il costo va all'articolo giusto anche se nel frattempo ne apri un altro
+  const b = await retryNet(() => director.brief({ original: job.original, reference, lavoro, info: job.info || knownInfo(), validate, tag }), onStep, "il regista");
   costs.claude += b.cost;
   const prompt = (b.brief.prompt_fotografo || "").trim();
   if (!prompt) throw new Error("Il regista non ha preparato le istruzioni. Riprova.");
   onStep && onStep("Il fotografo scatta…");
-  const s = await retryNet(() => director.shoot({ original: job.original, reference, prompt }), onStep, "lo scatto");
+  const s = await retryNet(() => director.shoot({ original: job.original, reference, prompt, tag }), onStep, "lo scatto");
   costs.openai += s.cost;
   let report = { approvata: true, voto: "–", controlli: [], problemi: [], prompt_corretto: "", skipped: true };
   if (directorCheck) {
     onStep && onStep("Il regista controlla la foto…");
-    const c = await retryNet(() => director.check({ original: job.original, result: s.blob, prompt, brief: b.brief, lavoro }), onStep, "il controllo");
+    const c = await retryNet(() => director.check({ original: job.original, result: s.blob, prompt, brief: b.brief, lavoro, tag }), onStep, "il controllo");
     costs.claude += c.cost; report = c.report;
   }
   return { choice: "ai", blob: s.blob, brief: b.brief, report, prompt, shots: [{ prompt, approvata: report.approvata, voto: report.voto }], costs };
@@ -1719,7 +1762,7 @@ async function createCover(it, useRef) {
     await coverSlot();
     if (window.LLKeep) window.LLKeep.begin();
     try {
-      const r = await directorAuto({ original, kind: "cover", style, useRef, info }, step => A && A.touch(artId, { step }));
+      const r = await directorAuto({ original, kind: "cover", style, useRef, info, tag: artId }, step => A && A.touch(artId, { step }));
       if (A) { await A.addCover(artId, r.blob); A.touch(artId, { status: "ready", step: "" }); }
       if (S.archId === artId && S.items.includes(it)) {      // l'articolo è ancora aperto: diventa la copertina
         await useAiImage(it, r.blob);
@@ -1943,6 +1986,132 @@ section("servizio guidato", () => {
     onClose: () => renderPlan()
   });
   renderPlan();
+});
+
+// ---------- articolo aperto in Carica: si salva da solo e torna alla riapertura dell'app ----------
+// Foto (versione finale + originale senza GPS) in IndexedDB "listlab-draft/files" (chiavi "<uid>:out|raw"),
+// dati e testo in localStorage "ll_draft". Si svuota con «Nuovo articolo» / «Salva articolo».
+const draftDB = (() => {
+  let p = null;
+  const open = () => p || (p = new Promise((res, rej) => {
+    if (!window.indexedDB) return rej(new Error("no idb"));
+    const r = indexedDB.open("listlab-draft", 1);
+    r.onupgradeneeded = () => r.result.createObjectStore("files");
+    r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error);
+  }));
+  const tx = async (mode, fn) => { const db = await open(); return new Promise((res, rej) => { const t = db.transaction("files", mode); const q = fn(t.objectStore("files")); t.oncomplete = () => res(q && q.result); t.onerror = () => rej(t.error); }); };
+  return {
+    put: (k, v) => tx("readwrite", st => st.put(v, k)),
+    get: k => tx("readonly", st => st.get(k)).catch(() => null),
+    del: k => tx("readwrite", st => st.delete(k)).catch(() => {}),
+    clear: () => tx("readwrite", st => st.clear()).catch(() => {})
+  };
+})();
+function draftMeta() { try { return JSON.parse(store.get(DRAFT_KEY, "null")); } catch (_) { return null; } }
+function draftSoon() { if (draftRestoring) return; clearTimeout(draftTimer); draftTimer = setTimeout(saveDraft, 1500); }
+function clearDraft() { clearTimeout(draftTimer); store.set(DRAFT_KEY, ""); try { localStorage.removeItem(DRAFT_KEY); } catch (_) {} draftDB.clear(); }
+async function saveDraft() {
+  if (draftRestoring) return;
+  if (draftSaving) { draftSoon(); return; }
+  const items = S.items.filter(i => !i.el.classList.contains("failed") && !i.sizeChart);
+  if (!items.length) { if (draftMeta()) clearDraft(); return; }
+  if (items.some(i => i.el.classList.contains("working") || !i.outPromise)) { draftSoon(); return; }
+  draftSaving = true;
+  try {
+    const meta = [];
+    for (const it of items) {
+      if (!it.uid) it.uid = "d" + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+      const out = await it.outPromise; if (!out) continue;
+      if (it.draftVer !== it.ver) { await draftDB.put(it.uid + ":out", out); it.draftVer = it.ver; }
+      if (it.rawFile && !it.draftRaw) { await draftDB.put(it.uid + ":raw", it.rawFile); it.draftRaw = true; }
+      meta.push({ uid: it.uid, ai: !!(it.aiNative && it.edits.has("ai")), edits: [...it.edits], step: it.step || null, raw: !!it.rawFile, orig: !!(it.aiNative || it.edits.size), director: it.director || null });
+    }
+    const prev = draftMeta();
+    ((prev && prev.items) || []).forEach(x => { if (!meta.some(m => m.uid === x.uid)) { draftDB.del(x.uid + ":out"); draftDB.del(x.uid + ":raw"); } });
+    store.set(DRAFT_KEY, JSON.stringify({ at: Date.now(), items: meta, fields: getDetails(), cat: S.cat, text: S.text, histId: S.histId, archId: S.archId, cut: S.cut, fitPhoto: S.fitPhoto }));
+  } catch (_) { /* spazio finito o IndexedDB assente: si riprova alla prossima modifica */ }
+  finally { draftSaving = false; }
+}
+async function restoreDraft() {
+  const d = draftMeta();
+  if (!d || !Array.isArray(d.items) || !d.items.length || S.items.length) return false;
+  draftRestoring = true;
+  try {
+    const entries = [];
+    for (const m of d.items) {
+      const out = await draftDB.get(m.uid + ":out"); if (!out) continue;
+      const raw = m.raw ? await draftDB.get(m.uid + ":raw") : null;
+      entries.push({ blob: out, name: "foto.jpg", stored: true, ai: m.ai, step: m.step, director: m.director, rawBlob: raw || null, origBlob: m.orig && raw ? raw : null, _m: m });
+    }
+    if (!entries.length) return false;
+    if (d.cat) setCategory(d.cat);
+    await loadGrid(entries);
+    S.items.forEach((it, i) => { const m = entries[i] && entries[i]._m; if (!m) return; it.uid = m.uid; it.draftRaw = !!m.raw; (m.edits || []).forEach(x => it.edits.add(x)); paintEdits(it); });
+    if (d.fields) setDetails(d.fields, d.fields._auto || []);
+    S.histId = d.histId || null; S.archId = d.archId || null; S.cut = d.cut || null; S.fitPhoto = d.fitPhoto || 0; showCut();
+    if (d.text && d.text.titolo) { S.text = d.text; $("resText").hidden = false; renderText(S.text, S.histId); $("go").textContent = "Riscrivi l'annuncio"; }
+    $("reset").hidden = false;
+    refresh();
+    setStatus(`Ho ripreso l'articolo che avevi aperto: ${entries.length} foto.`);
+    sizeChartSoon();
+    return true;
+  } catch (e) { console.error(e); return false; }
+  finally { draftRestoring = false; draftSoon(); }
+}
+section("bozza", () => {
+  $("tab-home").addEventListener("input", draftSoon);
+  $("tab-home").addEventListener("change", draftSoon);
+  restoreDraft();          // l'app era stata chiusa con un articolo aperto: torna com'era
+});
+
+// ---------- spazio persistente e backup «Esporta / Importa» ----------
+let backup = null;
+async function showStorage() {
+  const el = $("storageInfo"); if (!el) return;
+  const st = navigator.storage, mb = b => (b / 1e6).toLocaleString("it-IT", { maximumFractionDigits: b < 1e8 ? 1 : 0 }) + " MB";
+  try {
+    const persisted = st && st.persisted ? await st.persisted() : false;
+    const est = st && st.estimate ? await st.estimate() : null;
+    el.textContent = (est ? `Spazio usato da ${APP_NAME}: ${mb(est.usage || 0)}${est.quota ? ` (disponibile ${mb(est.quota)})` : ""}. ` : "") +
+      (persisted ? "Foto protette: il telefono non le cancella da solo per fare spazio." : "Il telefono potrebbe cancellare le foto se manca spazio: fai un backup ogni tanto.");
+  } catch (_) { el.textContent = ""; }
+  const le = $("lastExport"); if (le) {
+    let x = null; try { x = JSON.parse(store.get("ll_last_export", "null")); } catch (_) {}
+    le.textContent = x ? `Ultimo backup: ${fmtDate(x.at)} · ${x.articles} articoli, ${x.files} foto.` : "Nessun backup fatto finora.";
+  }
+}
+section("spazio persistente", () => {
+  // chiede al telefono di non cancellare IndexedDB (foto) quando lo spazio scarseggia
+  if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
+});
+section("backup", () => {
+  const st = (t, err) => { const s = $("backupStatus"); s.textContent = t; s.classList.toggle("err", !!err); };
+  backup = window.createBackup({ loadJSZip, downloadBlob, Filesystem, Share, native, stock, appName: APP_NAME, status: st });
+  $("exportAll").onclick = async () => {
+    busy("exportAll", true); busy("importAll", true);
+    try { st(await backup.exportAll()); if (stock) stock.render(); showStorage(); }
+    catch (e) {
+      if (isCancel(e)) st("Esportazione annullata: il file non è stato salvato.");
+      else { st("Backup non riuscito.", true); window.LLError && window.LLError.show({ title: "Backup non riuscito", text: "Libera un po' di spazio e riprova. Se succede ancora, manda i dettagli a chi ti aiuta.", detail: (e && e.message) || String(e) }); }
+    } finally { busy("exportAll", false); busy("importAll", false); }
+  };
+  $("importAll").onclick = () => {
+    const inp = document.createElement("input"); inp.type = "file"; inp.accept = ".zip,application/zip,application/x-zip-compressed,application/octet-stream";
+    inp.style.cssText = "position:fixed;left:-9999px;opacity:0";
+    inp.onchange = async () => {
+      const f = inp.files && inp.files[0]; inp.remove(); if (!f) return;
+      busy("exportAll", true); busy("importAll", true);
+      try {
+        const t = await backup.importFile(f);
+        if (t) { st(t + " Riavvio l'app…"); setTimeout(() => location.reload(), 2200); }
+        else st("");
+      } catch (e) {
+        st("Importazione non riuscita.", true);
+        window.LLError && window.LLError.show({ title: (e && e.userTitle) || "Importazione non riuscita", text: (e && e.userText) || "Controlla di aver scelto il file di backup giusto e riprova.", detail: (e && e.message) || String(e) });
+      } finally { busy("exportAll", false); busy("importAll", false); }
+    };
+    document.body.append(inp); inp.click();
+  };
 });
 
 // ---------- caricamento iniziale ----------
