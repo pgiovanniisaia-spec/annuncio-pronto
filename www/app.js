@@ -324,7 +324,8 @@ async function readMeasure(o) {
     o.tip ? "Dove va il metro per questa misura: " + o.tip : "",
     o.pos ? order : "",
     "Trova la zona che serve: il tratto di metro lungo questa misura e i due punti del capo dove la misura inizia e finisce.",
-    "Se il metro c'è ma è messo su un'altra misura (es. lungo la manica invece che da un'ascella all'altra), misura_giusta = false e in «sembra» scrivi quale misura sembra (in italiano, breve). Non cercare di indovinare il valore."
+    "Il box va dato SEMPRE quando c'è un metro, anche se sembra messo su un'altra misura: il valore si legge comunque.",
+    "Se il metro sembra messo su un'altra misura (es. lungo la manica invece che da un'ascella all'altra), misura_giusta = false e in «sembra» scrivi quale misura sembra (in italiano, breve): è solo un suggerimento per l'utente."
   ].filter(Boolean).join("\n"), 1200, {
       name: "consegna_zona_metro", description: "Consegna dove si trova il metro da leggere.",
       input_schema: T.obj({
@@ -334,13 +335,15 @@ async function readMeasure(o) {
         box: T.arr(T.num(""), "[x0,y0,x1,y1] da 0 a 1 (0,0 in alto a sinistra): metro + punti di inizio e fine della misura"),
         inclinata: T.bool("true se la foto non è scattata dall'alto (prospettiva evidente: il capo appare trapezoidale)")
       })
-    }, x => x.trovato && x.misura_giusta && !(Array.isArray(x.box) && x.box.length === 4) ? 'il campo "box" deve avere 4 numeri' : "", READ_MODEL());
+    }, x => x.trovato && !(Array.isArray(x.box) && x.box.length === 4) ? 'il campo "box" deve avere 4 numeri' : "", READ_MODEL());
   if (!loc.trovato) { if (img.close) img.close(); return illegible(`${foto} non mostra un metro: stendilo teso sulla misura «${o.title.toLowerCase()}» e rifai la foto.`); }
+  // misura diversa da quella attesa: si legge lo stesso, con un semplice suggerimento (mai un errore)
+  const hints = [];
   if (loc.misura_giusta === false) {
-    if (img.close) img.close();
     const seems = String(loc.sembra || "").trim();
-    return illegible(`${foto} non sembra la misura ${name}${seems ? " (sembra: " + seems + ")" : ""}. ${o.pos ? "Controlla l'ordine: 1 lunghezza, 2 fondo, 3 ascella-ascella, 4 spalle, 5 manica." : ""}`.trim());
+    hints.push(`Suggerimento: forse questa foto mostra ${seems ? "«" + seems + "»" : "un'altra misura"} invece di «${name}». Controlla l'ordine delle foto.`);
   }
+  o.hints = hints;
   const tilted = !!loc.inclinata || (o.sensorTilt != null && o.sensorTilt > 10);
   // 2) ritaglio della zona del metro dalla foto originale (margine 8%), lato lungo max 1568 px
   let [x0, y0, x1, y1] = loc.box.map(Number);
@@ -356,8 +359,9 @@ async function readMeasure(o) {
     "Rispondi con:",
     "- tipo \"letta\": il metro copre tutta la misura. valore_cm = numero letto alla fine della misura meno il numero all'inizio (di solito 0). margine_cm 0,5 (1 se le tacche sono poco nitide).",
     "- tipo \"stimata\": il metro è tagliato o non arriva al bordo del capo. Usa DUE o più tacche visibili per ricavare i pixel per centimetro, misura in pixel lo spazio mancante dall'ultima tacca leggibile fino al bordo del capo, convertilo in cm e sommalo all'ultima tacca letta. Compila «stima» con le coordinate in pixel di QUESTO ritaglio. margine_cm realistico (da 1 a 3).",
-    tilted ? "- La foto è INCLINATA (non dall'alto): NON stimare. Se il metro non copre tutta la misura rispondi \"illeggibile\" con nota \"Rifai la foto dall'alto\"." : "",
-    "- tipo \"illeggibile\": numeri non leggibili o metro non sulla misura giusta. valore_cm 0, nota breve in italiano su cosa rifare.",
+    tilted ? "- La foto è INCLINATA (non dall'alto): se devi stimare, tieni conto della prospettiva e usa un margine_cm più ampio." : "",
+    "- tipo \"illeggibile\": SOLO se i numeri del metro non si leggono. valore_cm 0, nota breve in italiano su cosa rifare.",
+    "Leggi il metro così com'è anche se sembra messo su un'altra misura: non è compito tuo giudicarlo.",
     "Non inventare: se non sei sicuro dei numeri, è \"illeggibile\". Se il tipo non è \"stimata\", metti 0 in tutti i campi di «stima»."
   ].filter(Boolean).join("\n"), 2000, {
     name: "consegna_misura", description: "Consegna la misura letta dal metro.",
@@ -382,7 +386,8 @@ function checkMeasure(r, o, tilted) {
   const tipo = String(r.tipo || "").trim().toLowerCase();
   let v = Number(r.valore_cm), m = Math.abs(Number(r.margine_cm)) || 0;
   if (tipo === "illeggibile" || !(v > 0)) return illegible((o.pos ? "Foto " + o.pos + ": " : "") + (r.nota || "Non riesco a leggere il metro: rifai la foto più da vicino, con i numeri ben visibili."));
-  if (tipo === "stimata" && (tilted || r.inclinata)) return illegible(`${o.pos ? "Foto " + o.pos + ": rifai" : "Rifai"} la foto dall'alto: inclinata non posso stimare la parte che manca.`);
+  const hints = (o.hints || []).slice();
+  if (tipo === "stimata" && (tilted || r.inclinata)) hints.push("Suggerimento: la foto è inclinata, la stima è meno precisa. Per più precisione rifalla dall'alto.");
   if (tipo === "stimata") {
     const st = r.stima || {}, P = a => Array.isArray(a) && a.length === 2 && a.every(Number.isFinite) && (a[0] || a[1]) ? a : null;
     const a = P(st.tacca1_px), b = P(st.tacca2_px), u = P(st.ultima_px), e = P(st.bordo_px), dist = (p, q) => Math.hypot(p[0] - q[0], p[1] - q[1]);
@@ -392,11 +397,11 @@ function checkMeasure(r, o, tilted) {
       if (Number.isFinite(v2) && v2 > 0 && Math.abs(v2 - v) > m) m = Math.abs(v2 - v);   // il margine copre anche il calcolo dell'app
     }
     m = Math.max(1, m);
-    if (m > 3) return illegible(`${o.pos ? "Foto " + o.pos + ": manca" : "Manca"} troppo metro per una stima affidabile: rifai la foto con il metro fino al bordo.`);
+    if (m > 3) hints.push("Suggerimento: manca molto metro, la stima è approssimativa. Per più precisione rifai la foto con il metro fino al bordo.");
   } else m = Math.min(1, Math.max(0.5, m));
-  if (o.range && (v < o.range[0] || v > o.range[1])) return illegible(`${o.pos ? "Foto " + o.pos + ": ho" : "Ho"} letto ${fmtCm(v)} cm, troppo per «${MEASURE_NAMES[o.role]}»: controlla che il metro sia sulla misura giusta e rifai la foto.`);
+  if (o.range && (v < o.range[0] || v > o.range[1]) && !hints.length) hints.push(`Suggerimento: ${fmtCm(v)} cm è insolito per «${MEASURE_NAMES[o.role]}». Controlla che sia la foto giusta.`);
   v = Math.round(v * 2) / 2; m = Math.round(m * 2) / 2;
-  return { valore_cm: v, tipo, margine_cm: m, nota: String(r.nota || "").trim() };
+  return { valore_cm: v, tipo, margine_cm: m, nota: String(r.nota || "").trim(), hint: hints.join(" ") };
 }
 
 // ---------- MISURE DALLE PRIME 5 FOTO (in base alla posizione nella griglia) ----------
@@ -452,7 +457,7 @@ function renderMshots() {
     const th = thumbOf(it);
     return `<div class="mrow${cls}" data-role="${role}">
       ${th ? `<img class="mthumb" src="${th}" alt="">` : `<span class="mill">${M.ILL[role] || ""}</span>`}
-      <div class="mtxt"><strong>Foto ${i + 1} · ${esc(m.title)}</strong><small>${esc(m.tips[0])}</small><small class="mst">${esc(mshotStatus(role, st, it))}</small></div>
+      <div class="mtxt"><strong>Foto ${i + 1} · ${esc(m.title)}</strong><small>${esc(m.tips[0])}</small><small class="mst">${esc(mshotStatus(role, st, it))}</small>${r && r.hint && r.tipo !== "illeggibile" ? `<small class="mtip">${esc(r.hint)}</small>` : ""}</div>
       <div class="mbtns">${it && apiKey && !(cur && cur.status === "reading") && mode() !== "photos" ? `<button type="button" class="btn small" data-mread="${role}">${cur ? "Rileggi" : "Leggi"}</button>` : ""}</div></div>`;
   }).join("");
 }
