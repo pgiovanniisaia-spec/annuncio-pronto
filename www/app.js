@@ -18,7 +18,6 @@ const MEASURE_NAMES = { shoulders: "spalle", pit: "ascella-ascella", length: "lu
 const SLOT_ROLES = ["length", "hem", "pit", "shoulders", "sleeve"];
 // lettura delle foto misure: usate da refresh(), che gira già all'avvio (quindi qui in cima)
 let msyncTimer = 0, mreading = 0;
-const mresume = new Set();   // foto la cui lettura era a metà quando l'app è stata chiusa
 const mwait = [];
 const SLOT_SHORT = { length: "Lungh.", hem: "Fondo", pit: "Ascella", shoulders: "Spalle", sleeve: "Manica" };
 const S = { items: [], cat: "Scarpe", tone: "amichevole", fmt: "34", writing: false, text: null, histId: null };
@@ -232,20 +231,46 @@ section("misure", () => {
 });
 
 // ---------- MISURE LETTE DALLE FOTO: proposta e conferma (come Vestiaire) ----------
-// In Carica → Dettagli «Misure dalle foto»: una foto per misura (ruolo = chiave di MEASURES); readMeasure la fa leggere a
-// Claude e proposeMeasure la propone accanto al campo con il badge «Letta» o «Stimata ±X cm».
-// Il valore entra nel campo (e quindi in descrizione, scheda misure, vestibilità) SOLO dopo la conferma
-// (un tocco) o la correzione a mano; finché ci sono proposte in attesa l'annuncio non si copia.
+// Le prime 5 foto della griglia sono le misure (SLOT_ROLES). Ogni foto 1-5 dà SEMPRE un valore: Claude legge il metro
+// (o stima al meglio) e, se ha un dubbio, aggiunge un CONSIGLIO arancione (mai un errore rosso: il rosso è solo per
+// errori tecnici, es. foto che non si apre o rete). La decisione è sempre dell'utente.
+// Il valore entra nel campo (e quindi in descrizione, scheda misure, vestibilità) SOLO dopo «Conferma» o la correzione
+// a mano; finché le misure confermate non sono 5/5 l'annuncio non si scrive e non si copia.
+// Le letture sono legate alla FOTO (impronta del file, ll_mreads), non alla posizione: aggiungere o spostare foto
+// dalla 6 in poi non tocca niente; se si riordinano le prime 5, si rilegge solo quella che ha cambiato misura.
 // Ogni conferma finisce nel registro ll_measure_log (valore proposto e valore confermato/corretto).
-const MPROP_KEY = "ll_mprop", MLOG_KEY = "ll_measure_log";
-S.mprop = (() => { try { const o = JSON.parse(store.get(MPROP_KEY, "{}")); return o && typeof o === "object" ? o : {}; } catch (_) { return {}; } })();
+const MPROP_KEY = "ll_mprop", MLOG_KEY = "ll_measure_log", MREAD_KEY = "ll_mreads", MSLOT_KEY = "ll_mslot";
+const loadJson = (k, d) => { try { const o = JSON.parse(store.get(k, "")); return o && typeof o === "object" ? o : d; } catch (_) { return d; } };
+S.mprop = loadJson(MPROP_KEY, {});     // proposte in attesa: { ruolo: { valore, tipo, margine, hint, fp } }
+S.mreads = loadJson(MREAD_KEY, {});    // letture per foto: { impronta: { ruolo: { reading, at } } }
+S.mslot = loadJson(MSLOT_KEY, {});     // quale foto (impronta) era in ogni posizione 1-5 l'ultima volta
+S.mbusy = {};                          // letture in corso: { ruolo: impronta }
+S.merr = {};                           // errori tecnici (solo in memoria): { ruolo: { fp, nota } }
 const READ_MODEL = () => directorModel;       // lettura dei numeri: il modello più accurato scelto per il regista
 const fmtCm = v => String(Math.round(v * 10) / 10).replace(".", ",");
+const MEASURE_ART = { length: "la lunghezza totale", hem: "la larghezza del fondo", pit: "l'ascella-ascella", shoulders: "le spalle", sleeve: "la manica" };
 function saveMprop() { store.set(MPROP_KEY, JSON.stringify(S.mprop)); }
+function saveMslot() { store.set(MSLOT_KEY, JSON.stringify(S.mslot)); }
+function saveMreads() {
+  const keys = Object.keys(S.mreads);
+  if (keys.length > 120) keys.sort((a, b) => lastAt(S.mreads[a]) - lastAt(S.mreads[b])).slice(0, keys.length - 120).forEach(k => delete S.mreads[k]);
+  store.set(MREAD_KEY, JSON.stringify(S.mreads));
+}
+const lastAt = o => Math.max(0, ...Object.values(o || {}).map(x => x.at || 0));
+const cachedReading = (fp, role) => fp && S.mreads[fp] && S.mreads[fp][role] ? S.mreads[fp][role].reading : null;
 function pendingMeasures() { return Object.keys(S.mprop).filter(k => MEASURES[k]); }
+const measureValue = role => { const e = $(MEASURES[role]); return e ? e.value.trim() : ""; };
+const isConfirmed = role => !!measureValue(role) && !S.mprop[role];
+function confirmedCount() { return SLOT_ROLES.filter(isConfirmed).length; }
+// blocca scrittura e copia dell'annuncio: con le misure dalle foto servono tutte e 5 confermate
 function measureBlock() {
+  if (measureFirst() && mode() !== "photos") {
+    const n = confirmedCount();
+    if (n < SLOT_ROLES.length) return `Misure confermate ${n}/${SLOT_ROLES.length}: conferma tutte le misure in Carica → «Misure dalle prime 5 foto» (tocca «Conferma» o correggi il valore).`;
+    return "";
+  }
   const p = pendingMeasures();
-  return p.length ? `Prima conferma le misure proposte (${p.map(k => MEASURE_NAMES[k]).join(", ")}) in Carica → Dettagli: tocca ✓ o correggile.` : "";
+  return p.length ? `Prima conferma le misure proposte (${p.map(k => MEASURE_NAMES[k]).join(", ")}) in Carica → Dettagli: tocca «Conferma» o correggile.` : "";
 }
 function measureInputs(role, rootEl) {
   const list = [$(MEASURES[role])];
@@ -263,28 +288,30 @@ function decorateMeasures(rootEl) {
       if (!p) { if (chip) chip.remove(); continue; }
       if (!chip) { chip = document.createElement("span"); chip.className = "mprop"; host.append(chip); }
       chip.innerHTML = `<span class="mp-badge mp-${p.tipo}">${p.tipo === "letta" ? "Letta" : "Stimata ±" + fmtCm(p.margine) + " cm"}</span>
-        <button type="button" class="mp-ok" data-mconfirm="${role}" aria-label="Conferma ${fmtCm(p.valore)} centimetri">✓ ${fmtCm(p.valore)} cm</button>`;
+        <button type="button" class="mp-ok" data-mconfirm="${role}">Conferma ${fmtCm(p.valore)} cm</button>`;
     }
   }
   const n = pendingMeasures().length, h = $("measureHint");
-  if (h) { h.hidden = !n; h.textContent = n ? `${n} ${n === 1 ? "misura letta dalle foto da confermare" : "misure lette dalle foto da confermare"}: tocca ✓ se è giusta, oppure scrivi il valore corretto. Finché non confermi, la misura non va nell'annuncio e l'annuncio non si copia.` : ""; }
+  if (h) { h.hidden = !n; h.textContent = n ? `${n} ${n === 1 ? "misura letta dalle foto da confermare" : "misure lette dalle foto da confermare"}: tocca «Conferma» se è giusta, oppure scrivi il valore corretto. Finché non confermi, la misura non va nell'annuncio e l'annuncio non si copia.` : ""; }
 }
-function proposeMeasure(role, r, uid) {
-  if (!MEASURES[role] || !r || r.tipo === "illeggibile") return;
-  S.mprop[role] = { valore: r.valore_cm, tipo: r.tipo, margine: r.margine_cm, nota: r.nota || "", uid: uid || null, at: Date.now() };
-  saveMprop(); decorateMeasures(document); refresh();
+function proposeMeasure(role, r, fp) {
+  if (!MEASURES[role] || !r || !(r.valore_cm > 0)) return;
+  S.mprop[role] = { valore: r.valore_cm, tipo: r.tipo, margine: r.margine_cm, hint: r.hint || "", fp: fp || null, at: Date.now() };
+  saveMprop(); decorateMeasures(document); renderMshots(); refresh();
 }
 function logMeasure(entry) {
   let log = []; try { log = JSON.parse(store.get(MLOG_KEY, "[]")) || []; } catch (_) {}
   log.push(entry); store.set(MLOG_KEY, JSON.stringify(log.slice(-300)));
 }
-// conferma (value assente = valore proposto) o correzione (value scritto a mano)
+// conferma (value assente = valore proposto) o correzione (value scritto a mano); senza proposta scrive il valore
 function confirmMeasure(role, value) {
-  const p = S.mprop[role]; if (!p) return;
+  const p = S.mprop[role];
   const typed = value != null && String(value).trim() !== "" ? Number(String(value).replace(",", ".")) : null;
-  const v = typed != null && Number.isFinite(typed) && typed > 0 ? typed : p.valore;
+  const okTyped = typed != null && Number.isFinite(typed) && typed > 0;
+  if (!p && !okTyped) return;
+  const v = okTyped ? typed : p.valore;
   measureInputs(role).forEach(inp => { inp.value = String(v); });
-  logMeasure({ role, proposto: p.valore, tipo: p.tipo, margine: p.margine, confermato: v, corretto: Math.abs(v - p.valore) > 0.01, at: Date.now() });
+  if (p) logMeasure({ role, proposto: p.valore, tipo: p.tipo, margine: p.margine, confermato: v, corretto: Math.abs(v - p.valore) > 0.01, at: Date.now() });
   delete S.mprop[role]; saveMprop();
   decorateMeasures(document); renderMshots(); sizeChartSoon(); refresh();
 }
@@ -292,18 +319,22 @@ function confirmMeasure(role, value) {
 function typedMeasure(role, value) {
   if (S.mprop[role] && String(value || "").trim()) return confirmMeasure(role, value);
   const id = MEASURES[role]; if (id && $(id).value !== value) $(id).value = value;
-  sizeChartSoon();
+  renderMshots(); sizeChartSoon();
 }
 function dropMeasureProposal(role) { if (S.mprop[role]) { delete S.mprop[role]; saveMprop(); decorateMeasures(document); refresh(); } }
-function clearMeasureProposals() { S.mprop = {}; saveMprop(); decorateMeasures(document); clearMshots(); }
+// nuovo articolo o articolo riaperto: via le proposte e le posizioni viste (le letture per foto restano in memoria)
+function clearMeasureProposals() { S.mprop = {}; saveMprop(); S.mslot = {}; saveMslot(); S.merr = {}; decorateMeasures(document); renderMshots(); }
 section("misure dalle foto", () => {
   document.addEventListener("click", e => { const b = e.target.closest("[data-mconfirm]"); if (b) { e.preventDefault(); confirmMeasure(b.dataset.mconfirm); haptic(); } });
-  for (const [role, id] of Object.entries(MEASURES)) $(id).addEventListener("change", () => { if (S.mprop[role] && $(id).value.trim()) confirmMeasure(role, $(id).value); });
+  for (const [role, id] of Object.entries(MEASURES)) {
+    $(id).addEventListener("change", () => { if (S.mprop[role] && $(id).value.trim()) confirmMeasure(role, $(id).value); else renderMshots(); });
+    $(id).addEventListener("input", () => renderMshotsSoon());
+  }
   decorateMeasures(document);
 });
 
 // lettura di UNA foto misure: 1) Claude trova il metro sulla foto ridotta (~1500 px); 2) l'app ritaglia
-// quella zona dalla foto originale a buona risoluzione; 3) Claude legge (o stima) i cm.
+// quella zona dalla foto originale a buona risoluzione; 3) Claude legge (o stima) i cm. Dà SEMPRE un valore.
 function canvasFrom(src, sx, sy, sw, sh, maxSide) {
   const k = Math.min(1, maxSide / Math.max(sw, sh));
   const c = document.createElement("canvas"); c.width = Math.max(1, Math.round(sw * k)); c.height = Math.max(1, Math.round(sh * k));
@@ -311,108 +342,101 @@ function canvasFrom(src, sx, sy, sw, sh, maxSide) {
   return c;
 }
 const b64Of = (c, q) => c.toDataURL("image/jpeg", q || 0.9).split(",")[1];
-const illegible = nota => ({ valore_cm: 0, tipo: "illeggibile", margine_cm: 0, nota });
 async function readMeasure(o) {
   if (!apiKey) throw new Error("Per leggere il metro serve la chiave Claude: aggiungila in Impostazioni.");
   const name = MEASURE_NAMES[o.role] || o.role, T = window.LLClaude.S;
   const img = await window.LLImg.decode(o.blob), W = img.width, H = img.height;
-  // 1) dove sta il metro, e se è davvero la misura di questa posizione
-  const foto = o.pos ? `La foto ${o.pos}` : "La foto";
+  // 1) dove sta il metro, e se sembra la misura di questa posizione (solo per il consiglio: il valore si legge comunque)
   const order = "Ordine delle foto: 1 lunghezza totale, 2 larghezza fondo, 3 ascella-ascella, 4 larghezza spalle, 5 lunghezza manica.";
   const loc = await callClaudeB64([b64Of(canvasFrom(img, 0, 0, W, H, 1500), 0.85)], [
     `${o.pos ? "Questa è la foto " + o.pos + " delle 5 foto delle misure. " : ""}Dovrebbe mostrare la misura «${name}» (${o.title}) di un capo steso in piano, con un metro a nastro sopra.`,
     o.tip ? "Dove va il metro per questa misura: " + o.tip : "",
     o.pos ? order : "",
-    "Trova la zona che serve: il tratto di metro lungo questa misura e i due punti del capo dove la misura inizia e finisce.",
+    "Trova la zona che serve: il tratto di metro e i due punti del capo dove la misura inizia e finisce.",
     "Il box va dato SEMPRE quando c'è un metro, anche se sembra messo su un'altra misura: il valore si legge comunque.",
-    "Se il metro sembra messo su un'altra misura (es. lungo la manica invece che da un'ascella all'altra), misura_giusta = false e in «sembra» scrivi quale misura sembra (in italiano, breve): è solo un suggerimento per l'utente."
+    "Se il metro sembra messo su un'altra misura (es. lungo la manica invece che da un'ascella all'altra), misura_giusta = false e in «sembra» scrivi quale misura sembra, con l'articolo (es. «la lunghezza manica»): è solo un consiglio per l'utente."
   ].filter(Boolean).join("\n"), 1200, {
       name: "consegna_zona_metro", description: "Consegna dove si trova il metro da leggere.",
       input_schema: T.obj({
         trovato: T.bool("true se nella foto c'è un metro a nastro sul capo"),
-        misura_giusta: T.bool("true se il metro è messo sulla misura richiesta"),
-        sembra: T.str("se misura_giusta è false: quale misura sembra (es. «lunghezza manica»); altrimenti vuoto"),
+        misura_giusta: T.bool("true se il metro sembra messo sulla misura richiesta"),
+        sembra: T.str("se misura_giusta è false: quale misura sembra, con l'articolo (es. «la lunghezza manica»); altrimenti vuoto"),
         box: T.arr(T.num(""), "[x0,y0,x1,y1] da 0 a 1 (0,0 in alto a sinistra): metro + punti di inizio e fine della misura"),
         inclinata: T.bool("true se la foto non è scattata dall'alto (prospettiva evidente: il capo appare trapezoidale)")
       })
     }, x => x.trovato && !(Array.isArray(x.box) && x.box.length === 4) ? 'il campo "box" deve avere 4 numeri' : "", READ_MODEL());
-  if (!loc.trovato) { if (img.close) img.close(); return illegible(`${foto} non mostra un metro: stendilo teso sulla misura «${o.title.toLowerCase()}» e rifai la foto.`); }
-  // misura diversa da quella attesa: si legge lo stesso, con un semplice suggerimento (mai un errore)
-  const hints = [];
-  if (loc.misura_giusta === false) {
-    const seems = String(loc.sembra || "").trim();
-    hints.push(`Suggerimento: forse questa foto mostra ${seems ? "«" + seems + "»" : "un'altra misura"} invece di «${name}». Controlla l'ordine delle foto.`);
-  }
-  o.hints = hints;
+  const found = !!loc.trovato;
+  const seems = loc.misura_giusta === false ? String(loc.sembra || "").trim() || "un'altra misura" : "";
   const tilted = !!loc.inclinata || (o.sensorTilt != null && o.sensorTilt > 10);
-  // 2) ritaglio della zona del metro dalla foto originale (margine 8%), lato lungo max 1568 px
-  let [x0, y0, x1, y1] = loc.box.map(Number);
+  // 2) ritaglio della zona del metro dalla foto originale (margine 8%), lato lungo max 1568 px; senza metro: foto intera
+  let [x0, y0, x1, y1] = found && Array.isArray(loc.box) && loc.box.length === 4 ? loc.box.map(Number) : [0, 0, 1, 1];
   if (!(x1 > x0 && y1 > y0)) [x0, y0, x1, y1] = [0, 0, 1, 1];
   const padX = 0.08 * (x1 - x0), padY = 0.08 * (y1 - y0);
   const sx = Math.max(0, (x0 - padX) * W), sy = Math.max(0, (y0 - padY) * H);
   const sw = Math.min(W, (x1 + padX) * W) - sx, sh = Math.min(H, (y1 + padY) * H) - sy;
   const crop = canvasFrom(img, sx, sy, sw, sh, 1568);
   if (img.close) img.close();
-  // 3) lettura
+  // 3) lettura: SEMPRE un valore (letto, oppure la stima migliore con il suo margine)
   const r = await callClaudeB64([b64Of(crop, 0.92)], [
-    `Misura richiesta: «${name}» (${o.title}). L'immagine è un ritaglio di ${crop.width}×${crop.height} px con un metro a nastro sul capo steso.`,
-    "Rispondi con:",
-    "- tipo \"letta\": il metro copre tutta la misura. valore_cm = numero letto alla fine della misura meno il numero all'inizio (di solito 0). margine_cm 0,5 (1 se le tacche sono poco nitide).",
-    "- tipo \"stimata\": il metro è tagliato o non arriva al bordo del capo. Usa DUE o più tacche visibili per ricavare i pixel per centimetro, misura in pixel lo spazio mancante dall'ultima tacca leggibile fino al bordo del capo, convertilo in cm e sommalo all'ultima tacca letta. Compila «stima» con le coordinate in pixel di QUESTO ritaglio. margine_cm realistico (da 1 a 3).",
-    tilted ? "- La foto è INCLINATA (non dall'alto): se devi stimare, tieni conto della prospettiva e usa un margine_cm più ampio." : "",
-    "- tipo \"illeggibile\": SOLO se i numeri del metro non si leggono. valore_cm 0, nota breve in italiano su cosa rifare.",
+    `Misura richiesta: «${name}» (${o.title}). L'immagine è ${found ? "un ritaglio" : "una foto"} di ${crop.width}×${crop.height} px di un capo steso${found ? " con un metro a nastro" : ""}.`,
+    "Dai SEMPRE un valore in centimetri: l'utente lo controlla e lo conferma, quindi la tua stima migliore è più utile di nessuna risposta.",
+    "- tipo \"letta\": il metro copre tutta la misura e i numeri si leggono. valore_cm = numero letto alla fine della misura meno il numero all'inizio (di solito 0). margine_cm 0,5 (1 se le tacche sono poco nitide).",
+    "- tipo \"stimata\": il metro è tagliato, non arriva al bordo del capo, i numeri si leggono male o non c'è un metro. Se ci sono tacche: usa DUE o più tacche visibili per ricavare i pixel per centimetro, misura in pixel lo spazio mancante dall'ultima tacca leggibile fino al bordo del capo, convertilo in cm e sommalo all'ultima tacca letta, e compila «stima» con le coordinate in pixel di QUESTA immagine. Senza tacche usabili stima dalle proporzioni del capo. margine_cm realistico (più ampio quando sei meno sicuro).",
+    tilted ? "- La foto è INCLINATA (non dall'alto): tieni conto della prospettiva e usa un margine_cm più ampio." : "",
     "Leggi il metro così com'è anche se sembra messo su un'altra misura: non è compito tuo giudicarlo.",
-    "Non inventare: se non sei sicuro dei numeri, è \"illeggibile\". Se il tipo non è \"stimata\", metti 0 in tutti i campi di «stima»."
+    "Se il tipo non è \"stimata\", metti 0 in tutti i campi di «stima»."
   ].filter(Boolean).join("\n"), 2000, {
     name: "consegna_misura", description: "Consegna la misura letta dal metro.",
     input_schema: T.obj({
-      valore_cm: T.num("misura in centimetri (0 se illeggibile)"),
-      tipo: T.str("uno tra: letta, stimata, illeggibile"),
+      valore_cm: T.num("misura in centimetri, sempre maggiore di 0"),
+      tipo: T.str("uno tra: letta, stimata"),
       margine_cm: T.num("incertezza in cm (± margine)"),
       nota: T.str("nota breve in italiano (vuota se tutto chiaro)"),
-      inclinata: T.bool("true se la foto è inclinata e non consente una stima"),
+      inclinata: T.bool("true se la foto è inclinata"),
       stima: T.obj({
-        tacca1_cm: T.num("cm della prima tacca usata"), tacca1_px: T.arr(T.num(""), "[x,y] in pixel del ritaglio"),
+        tacca1_cm: T.num("cm della prima tacca usata"), tacca1_px: T.arr(T.num(""), "[x,y] in pixel dell'immagine"),
         tacca2_cm: T.num("cm della seconda tacca usata"), tacca2_px: T.arr(T.num(""), "[x,y] in pixel"),
         ultima_cm: T.num("ultima tacca leggibile, in cm"), ultima_px: T.arr(T.num(""), "[x,y] in pixel"),
         bordo_px: T.arr(T.num(""), "[x,y] in pixel del bordo del capo dove finisce la misura")
-      }, "dati della stima (zeri se non stimata)")
+      }, "dati della stima (zeri se non stimata o senza tacche)")
     })
-  }, x => ["letta", "stimata", "illeggibile"].includes(String(x.tipo).trim().toLowerCase()) ? (String(x.tipo).trim().toLowerCase() !== "illeggibile" && !(x.valore_cm > 0) ? 'il campo "valore_cm" deve essere maggiore di 0' : "") : 'il campo "tipo" deve essere letta, stimata o illeggibile', READ_MODEL());
-  return checkMeasure(r, o, tilted);
+  }, x => !(Number(x.valore_cm) > 0) ? 'il campo "valore_cm" deve essere maggiore di 0: dai la tua stima migliore' : "", READ_MODEL());
+  return checkMeasure(r, Object.assign({}, o, { found, seems, tilted }));
 }
-// controlli sulla risposta: inclinazione, calcolo della stima rifatto dall'app, misura plausibile
-function checkMeasure(r, o, tilted) {
-  const tipo = String(r.tipo || "").trim().toLowerCase();
+// controlli sulla risposta: calcolo della stima rifatto dall'app, margine, consigli (mai un errore)
+function checkMeasure(r, o) {
+  let tipo = String(r.tipo || "").trim().toLowerCase() === "letta" ? "letta" : "stimata";
   let v = Number(r.valore_cm), m = Math.abs(Number(r.margine_cm)) || 0;
-  if (tipo === "illeggibile" || !(v > 0)) return illegible((o.pos ? "Foto " + o.pos + ": " : "") + (r.nota || "Non riesco a leggere il metro: rifai la foto più da vicino, con i numeri ben visibili."));
-  const hints = (o.hints || []).slice();
-  if (tipo === "stimata" && (tilted || r.inclinata)) hints.push("Suggerimento: la foto è inclinata, la stima è meno precisa. Per più precisione rifalla dall'alto.");
+  if (!o.found || r.inclinata) tipo = "stimata";
+  let redo = !o.found || o.tilted || !!r.inclinata, cut = false;
   if (tipo === "stimata") {
     const st = r.stima || {}, P = a => Array.isArray(a) && a.length === 2 && a.every(Number.isFinite) && (a[0] || a[1]) ? a : null;
     const a = P(st.tacca1_px), b = P(st.tacca2_px), u = P(st.ultima_px), e = P(st.bordo_px), dist = (p, q) => Math.hypot(p[0] - q[0], p[1] - q[1]);
     const dcm = Math.abs(Number(st.tacca1_cm) - Number(st.tacca2_cm));
     if (a && b && u && e && dcm > 0 && dist(a, b) > 5) {
+      cut = true;
       const v2 = Number(st.ultima_cm) + dist(u, e) / (dist(a, b) / dcm);
       if (Number.isFinite(v2) && v2 > 0 && Math.abs(v2 - v) > m) m = Math.abs(v2 - v);   // il margine copre anche il calcolo dell'app
     }
-    m = Math.max(1, m);
-    if (m > 3) hints.push("Suggerimento: manca molto metro, la stima è approssimativa. Per più precisione rifai la foto con il metro fino al bordo.");
+    m = Math.max(o.found ? 1 : 3, m);
+    if (m > 3) redo = true;
   } else m = Math.min(1, Math.max(0.5, m));
-  if (o.range && (v < o.range[0] || v > o.range[1]) && !hints.length) hints.push(`Suggerimento: ${fmtCm(v)} cm è insolito per «${MEASURE_NAMES[o.role]}». Controlla che sia la foto giusta.`);
-  v = Math.round(v * 2) / 2; m = Math.round(m * 2) / 2;
-  return { valore_cm: v, tipo, margine_cm: m, nota: String(r.nota || "").trim(), hint: hints.join(" ") };
+  v = Math.round(v * 2) / 2; m = Math.max(0.5, Math.round(m * 2) / 2);
+  // consiglio arancione: «Leggo 72 cm. Sembra la lunghezza manica più che le spalle: controlla la foto 4.»
+  const art = MEASURE_ART[o.role] || MEASURE_NAMES[o.role], foto = o.pos ? "la foto " + o.pos : "la foto", why = [];
+  if (o.seems) why.push(`Sembra ${o.seems} più che ${art}: controlla ${foto}.`);
+  else if (o.range && (v < o.range[0] || v > o.range[1])) why.push(`È ${v < o.range[0] ? "poco" : "tanto"} per ${art}: controlla ${foto}.`);
+  if (!o.found) why.push("Non vedo bene il metro: è una stima.");
+  else if (cut && !redo) why.push("Il metro non arriva fino al bordo: ho stimato la parte che manca.");
+  if (redo) why.push("Rifai la foto dall'alto per una lettura precisa.");
+  const hint = why.length ? `Leggo ${tipo === "stimata" ? "circa " : ""}${fmtCm(v)} cm. ${why.join(" ")}` : "";
+  return { valore_cm: v, tipo, margine_cm: m, nota: String(r.nota || "").trim(), hint };
 }
 
 // ---------- MISURE DALLE PRIME 5 FOTO (in base alla posizione nella griglia) ----------
 // Foto 1 lunghezza, 2 fondo, 3 ascella-ascella, 4 spalle, 5 manica (SLOT_ROLES); dalla 6 in poi fronte, retro, dettagli.
-// La copertina è la foto 6. Se le foto si spostano conta il nuovo ordine: la foto che entra in una posizione 1-5 viene
-// letta per quella misura e la proposta della foto uscita (se non confermata) sparisce. Casella «ll_mfirst» (attiva).
-// Stato per misura in localStorage "ll_mshots": { uid della foto, status reading|done, reading }.
-const MSHOT_KEY = "ll_mshots";
-S.mshots = (() => { try { return JSON.parse(store.get(MSHOT_KEY, "{}")) || {}; } catch (_) { return {}; } })();
-function saveMshots() { store.set(MSHOT_KEY, JSON.stringify(S.mshots)); }
-function clearMshots() { S.mshots = {}; saveMshots(); renderMshots(); }
+// La copertina è la foto 6. Casella «ll_mfirst» (attiva). Le letture sono salvate per IMPRONTA della foto (ll_mreads):
+// restano anche dopo aver aggiunto, tolto o spostato altre foto, dopo la chiusura dell'app e dopo «Riapri».
 function measureFirst() { return store.get("ll_mfirst", "1") === "1" && S.cat !== "Scarpe"; }
 const photoItems = () => S.items.filter(i => !i.sizeChart);
 function coverIndex() { return measureFirst() ? SLOT_ROLES.length : 0; }
@@ -428,99 +452,164 @@ function listingItems(list) {
   const p = list.filter(i => !i.sizeChart), ci = measureFirst() ? Math.min(SLOT_ROLES.length, p.length) : 0;
   return p.slice(ci).concat(p.slice(0, ci), list.filter(i => i.sizeChart));
 }
-function itemUid(it) { if (!it.uid) it.uid = "d" + Date.now().toString(36) + Math.random().toString(36).slice(2, 6); return it.uid; }
-const mshotOf = role => S.mshots[role] ? Object.assign({ role }, S.mshots[role]) : null;
-function mshotStatus(role, st, it) {
-  if (!it) return "Manca la foto: le prime 5 foto sono le misure";
-  if (!st || st.uid !== it.uid) return !apiKey ? "Serve la chiave Claude (Impostazioni)" : mode() === "photos" ? "In «Solo foto» non leggo le misure"
-    : it.mfresh ? "In attesa…" : $(MEASURES[role]).value.trim() ? "Misura già nel campo (tocca «Leggi» per rileggerla dalla foto)" : "Tocca «Leggi» per leggere il metro";
-  if (st.status === "reading") return "Leggo il metro…";
-  const r = st.reading; if (!r) return "Lettura interrotta: tocca «Rileggi»";
-  if (r.tipo === "illeggibile") return r.nota || "Non riesco a leggere il metro";
-  const ok = !S.mprop[role];
-  return `${r.tipo === "letta" ? "Letta" : "Stimata"}: ${fmtCm(r.valore_cm)} cm${r.tipo === "stimata" ? " ±" + fmtCm(r.margine_cm) : ""}${ok ? " · confermata ✓" : " · conferma qui sopra"}`;
+// impronta del file originale della foto (uguale dopo bozza e Riapri, perché il file originale è lo stesso)
+async function hashBlob(blob) {
+  const n = blob.size, part = 65536;
+  const buf = new Uint8Array(await new Blob([blob.slice(0, part), blob.slice(Math.max(part, n - part))]).arrayBuffer());
+  try {
+    if (window.crypto && crypto.subtle) {
+      const h = new Uint8Array(await crypto.subtle.digest("SHA-256", buf));
+      return "f" + n.toString(36) + [...h.slice(0, 10)].map(x => x.toString(16).padStart(2, "0")).join("");
+    }
+  } catch (_) {}
+  let h = 2166136261; for (let i = 0; i < buf.length; i++) { h ^= buf[i]; h = Math.imul(h, 16777619); }
+  return "f" + n.toString(36) + (h >>> 0).toString(16);
+}
+function fpOf(it) {
+  const f = it.rawFile || it.file;
+  if (!f) return Promise.resolve(null);
+  if (it.fpFile !== f) { it.fpFile = f; it.fpP = hashBlob(f).then(x => (it.fp = x)).catch(() => (it.fp = "u" + it.id)); }
+  return it.fpP;
 }
 function thumbOf(it) {
   const src = it && (it.proc || it.cv); if (!src || !src.width) return "";
-  try { const c = document.createElement("canvas"); c.width = 72; c.height = Math.round(72 * src.height / src.width); c.getContext("2d").drawImage(src, 0, 0, c.width, c.height); return c.toDataURL("image/jpeg", 0.7); } catch (_) { return ""; }
+  if (it.mthumb && it.mthumbSrc === src) return it.mthumb;
+  try {
+    const c = document.createElement("canvas"); c.width = 72; c.height = Math.round(72 * src.height / src.width); c.getContext("2d").drawImage(src, 0, 0, c.width, c.height);
+    it.mthumbSrc = src; return (it.mthumb = c.toDataURL("image/jpeg", 0.7));
+  } catch (_) { return ""; }
 }
+let mrenderTimer = 0;
+function renderMshotsSoon() { clearTimeout(mrenderTimer); mrenderTimer = setTimeout(renderMshots, 120); }
 function renderMshots() {
   const M = window.LL_MEASURES, box = $("mshotList"); if (!M || !box) return;
   const on = measureFirst(); box.hidden = !on;
-  const h = $("mshotsHint"); if (h) h.hidden = !on;
+  ["mshotsHint", "mCount"].forEach(id => { const h = $(id); if (h) h.hidden = !on; });
   if (!on) { box.innerHTML = ""; return; }
   const esc = t => String(t == null ? "" : t).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
-  const p = photoItems();
+  const p = photoItems(), n = confirmedCount();
+  const cnt = $("mCount");
+  if (cnt) { cnt.textContent = `Misure confermate ${n}/${SLOT_ROLES.length}`; cnt.classList.toggle("done", n === SLOT_ROLES.length); }
+  // se il campo che sta scrivendo l'utente è qui dentro, non ridisegnare (perderebbe il cursore)
+  const ae = document.activeElement;
+  if (ae && box.contains(ae) && ae.matches("input")) return;
   box.innerHTML = SLOT_ROLES.map((role, i) => {
-    const m = M.SHOTS.find(x => x.role === role), it = p[i] || null, st = mshotOf(role), cur = st && it && st.uid === it.uid ? st : null, r = cur && cur.reading;
-    const cls = !it ? " bad" : !cur ? "" : cur.status === "reading" ? " busy" : r && r.tipo !== "illeggibile" ? " ok" : " bad";
+    const m = M.SHOTS.find(x => x.role === role), it = p[i] || null, fp = it && it.fp;
+    const busy = it && S.mbusy[role] && S.mbusy[role] === fp;
+    const err = it && S.merr[role] && S.merr[role].fp === fp ? S.merr[role].nota : "";
+    const prop = S.mprop[role], r = cachedReading(fp, role), val = measureValue(role);
+    let cls = "", st = "", tip = "", act = "";
+    if (!it) { st = `Manca la foto ${i + 1}: le prime 5 foto sono le misure.`; }
+    else if (busy) { cls = " busy"; st = "Leggo il metro…"; }
+    else if (err) { cls = " bad"; st = err; }
+    else if (prop) {
+      cls = " todo";
+      st = `Da confermare: ${fmtCm(prop.valore)} cm`;
+      tip = prop.hint || "";
+      act = `<button type="button" class="mp-ok" data-mconfirm="${role}">Conferma ${fmtCm(prop.valore)} cm</button>`;
+    } else if (val) { cls = " ok"; st = `✓ Confermata: ${String(val).replace(".", ",")} cm`; }
+    else if (!apiKey) st = "Serve la chiave Claude (Impostazioni) per leggere il metro: intanto scrivi il valore.";
+    else if (mode() === "photos") st = "In «Solo foto» non leggo le misure.";
+    else st = "In attesa della lettura…";
+    const badge = prop ? `<span class="mp-badge mp-${prop.tipo}">${prop.tipo === "letta" ? "Letta" : "Stimata ±" + fmtCm(prop.margine) + " cm"}</span>` : "";
     const th = thumbOf(it);
+    const fix = it ? `<label class="mfix">${prop ? "Correggi" : val ? "Modifica" : "Scrivi"} <input type="number" inputmode="decimal" min="0" max="300" step="0.5" data-mfix="${role}" placeholder="cm" value=""></label>` : "";
+    const reread = it && apiKey && !busy && mode() !== "photos" ? `<button type="button" class="btn small" data-mread="${role}">${r || err ? "Rileggi" : "Leggi"}</button>` : "";
     return `<div class="mrow${cls}" data-role="${role}">
       ${th ? `<img class="mthumb" src="${th}" alt="">` : `<span class="mill">${M.ILL[role] || ""}</span>`}
-      <div class="mtxt"><strong>Foto ${i + 1} · ${esc(m.title)}</strong><small>${esc(m.tips[0])}</small><small class="mst">${esc(mshotStatus(role, st, it))}</small>${r && r.hint && r.tipo !== "illeggibile" ? `<small class="mtip">${esc(r.hint)}</small>` : ""}</div>
-      <div class="mbtns">${it && apiKey && !(cur && cur.status === "reading") && mode() !== "photos" ? `<button type="button" class="btn small" data-mread="${role}">${cur ? "Rileggi" : "Leggi"}</button>` : ""}</div></div>`;
+      <div class="mtxt"><strong>Foto ${i + 1} · ${esc(m.title)}</strong><small>${esc(m.tips[0])}</small><small class="mst">${esc(st)} ${badge}</small>${tip ? `<small class="mtip">${esc(tip)}</small>` : ""}</div>
+      <div class="mbtns">${act}${fix}${reread}</div></div>`;
   }).join("");
 }
-// legge le foto nelle posizioni 1-5 che non sono ancora state lette (al massimo 3 insieme)
+// controlla le posizioni 1-5: legge solo le foto nuove in quella posizione (o spostate su un'altra misura)
 function msyncSoon() { clearTimeout(msyncTimer); msyncTimer = setTimeout(msync, 900); }
-function msync() {
-  if (draftRestoring) { msyncSoon(); return; }
-  const p = photoItems(), on = measureFirst();
-  let changed = false;
-  SLOT_ROLES.forEach((role, i) => {
-    const st = S.mshots[role], it = on ? p[i] : null;
-    if (st && (!it || st.uid !== it.uid)) {               // la foto di questa misura è cambiata (spostata, tolta, nuova)
-      if (S.mprop[role] && S.mprop[role].uid === st.uid) { delete S.mprop[role]; saveMprop(); decorateMeasures(document); }
-      delete S.mshots[role]; changed = true;
+let msyncRun = false;
+async function msync() {
+  if (draftRestoring || msyncRun) { msyncSoon(); return; }
+  msyncRun = true;
+  try {
+    const on = measureFirst(), p = photoItems();
+    let changed = false;
+    for (let i = 0; i < SLOT_ROLES.length; i++) {
+      const role = SLOT_ROLES[i], it = on ? p[i] : null;
+      if (!it) {
+        if (S.mslot[role]) { delete S.mslot[role]; changed = true; }
+        if (S.mprop[role]) dropMeasureProposal(role);     // la foto di questa misura non c'è più
+        continue;
+      }
+      if (it.incoming || it.el.classList.contains("failed") || !(it.rawFile || it.file)) continue;
+      const fp = await fpOf(it);
+      if (photoItems()[i] !== it || measureFirst() !== on) { msyncSoon(); return; }   // nel frattempo l'ordine è cambiato
+      const prev = S.mslot[role];
+      const canRead = apiKey && mode() !== "photos";
+      if (prev === fp) {
+        // stessa foto di prima: legge solo se non c'è ancora niente (lettura interrotta dalla chiusura dell'app)
+        if (canRead && !cachedReading(fp, role) && !S.mbusy[role] && !(S.merr[role] && S.merr[role].fp === fp) && !S.mprop[role] && !measureValue(role)) readSlot(role, it, fp);
+        continue;
+      }
+      S.mslot[role] = fp; changed = true;
+      if (S.mprop[role] && S.mprop[role].fp !== fp) { delete S.mprop[role]; saveMprop(); decorateMeasures(document); }
+      const c = cachedReading(fp, role);
+      if (c) {                                               // già letta (es. rimessa al suo posto): nessuna spesa
+        if (Math.abs((Number(measureValue(role).replace(",", ".")) || 0) - c.valore_cm) > 0.01) proposeMeasure(role, c, fp);
+        continue;
+      }
+      if (prev === undefined && measureValue(role)) continue;   // articolo ripreso con la misura già confermata
+      if (canRead) readSlot(role, it, fp);
     }
-    if (!it || !apiKey || mode() === "photos" || it.el.classList.contains("failed") || it.incoming || !(it.rawFile || it.file)) return;
-    const cur = S.mshots[role];
-    if (cur && cur.uid === it.uid) return;               // già letta (o in lettura)
-    // da sola legge solo le foto appena aggiunte o spostate (o una lettura interrotta dalla chiusura dell'app):
-    // un articolo riaperto dal Magazzino non costa nulla finché non tocchi «Leggi»
-    if (!it.mfresh && !(it.uid && mresume.has(it.uid))) return;
-    readSlot(role, it); changed = true;
-  });
-  if (changed) saveMshots();
+    if (changed) saveMslot();
+  } finally { msyncRun = false; }
   renderMshots();
 }
-async function readSlot(role, it) {
-  const M = window.LL_MEASURES, m = M.SHOTS.find(x => x.role === role), uid = itemUid(it), pos = SLOT_ROLES.indexOf(role) + 1;
-  S.mshots[role] = { uid, status: "reading", at: Date.now() }; saveMshots(); renderMshots();
+async function readSlot(role, it, fp) {
+  const M = window.LL_MEASURES, m = M.SHOTS.find(x => x.role === role), pos = SLOT_ROLES.indexOf(role) + 1;
+  S.mbusy[role] = fp; delete S.merr[role]; renderMshots();
   if (mreading >= 3) await new Promise(res => mwait.push(res));
   mreading++;
-  let r;
+  let r = null, err = "";
   try {
-    if (!S.mshots[role] || S.mshots[role].uid !== uid) return;   // nel frattempo la foto è stata spostata
+    if (S.mbusy[role] !== fp || S.mslot[role] !== fp) return;   // nel frattempo la foto è stata spostata
     const blob = await originalBlob(it);
     r = await readMeasure({ role, title: m.title, tip: m.tips.join(" "), range: m.range, blob, pos });
-  } catch (e) { r = illegible((e && e.message) || "Lettura non riuscita: tocca «Rileggi»."); }
-  finally { mreading--; const nx = mwait.shift(); if (nx) nx(); }
-  if (!r || !S.mshots[role] || S.mshots[role].uid !== uid) return;
-  it.mfresh = false; mresume.delete(uid);
-  S.mshots[role] = { uid, status: "done", reading: r, at: Date.now() }; saveMshots();
-  if (r.tipo !== "illeggibile") proposeMeasure(role, r, uid);
-  else { if (S.mprop[role]) dropMeasureProposal(role); setStatus(r.nota, true); }
+  } catch (e) {
+    err = (e && (e.userText || e.message)) || "Lettura non riuscita: tocca «Rileggi».";
+    if (window.LLError && window.LLError.explain) { try { const x = window.LLError.explain(err); if (x && x.text && x.title !== "Qualcosa non ha funzionato") err = x.text; } catch (_) {} }
+  } finally {
+    mreading--; const nx = mwait.shift(); if (nx) nx();
+    if (S.mbusy[role] === fp) delete S.mbusy[role];
+  }
+  if (r) {
+    (S.mreads[fp] = S.mreads[fp] || {})[role] = { reading: r, at: Date.now() }; saveMreads();
+    if (S.mslot[role] === fp && measureRoleOf(it) === role) proposeMeasure(role, r, fp);
+  } else if (err && S.mslot[role] === fp) S.merr[role] = { fp, nota: `Foto ${pos}: ${err}` };
   renderMshots();
 }
-const measuresReading = () => SLOT_ROLES.some(r => S.mshots[r] && S.mshots[r].status === "reading");
+const measuresReading = () => Object.keys(S.mbusy).length > 0;
 // testo per il campo «Dimensioni» di Vestiaire Collective (solo misure confermate, nell'ordine delle foto)
 function measuresPlain() {
   const m = getDetails().measures;
   return SLOT_ROLES.filter(k => m[k]).map(k => `${MEASURE_NAMES[k].replace(/^./, c => c.toUpperCase())}: ${String(m[k]).replace(".", ",")} cm`).join("\n");
 }
 section("misure dalle prime 5 foto", () => {
-  // una lettura rimasta a metà (app chiusa) si rifà: lo stato torna «da leggere»
-  Object.keys(S.mshots).forEach(k => { if (S.mshots[k].status === "reading") { if (S.mshots[k].uid) mresume.add(S.mshots[k].uid); delete S.mshots[k]; } });
-  saveMshots();
   const cb = $("mFirst");
   cb.checked = store.get("ll_mfirst", "1") === "1";
   cb.addEventListener("change", () => { store.set("ll_mfirst", cb.checked ? "1" : "0"); refresh(); msync(); });
-  $("mshotList").addEventListener("click", e => {
+  const box = $("mshotList");
+  box.addEventListener("click", async e => {
     const b = e.target.closest("[data-mread]"); if (!b) return;
-    const role = b.dataset.mread, it = photoItems()[SLOT_ROLES.indexOf(role)];
-    if (it) { delete S.mshots[role]; it.mfresh = true; readSlot(role, it); }
+    const role = b.dataset.mread, it = photoItems()[SLOT_ROLES.indexOf(role)]; if (!it) return;
+    const fp = await fpOf(it);
+    if (S.mreads[fp]) { delete S.mreads[fp][role]; saveMreads(); }
+    delete S.merr[role]; S.mslot[role] = fp; saveMslot();
+    readSlot(role, it, fp);
   });
+  // correzione a mano accanto alla foto: vale come conferma del valore scritto
+  box.addEventListener("change", e => {
+    const f = e.target.closest("[data-mfix]"); if (!f || !String(f.value).trim()) return;
+    const role = f.dataset.mfix; f.blur(); confirmMeasure(role, f.value);
+  });
+  box.addEventListener("keydown", e => { const f = e.target.closest("[data-mfix]"); if (f && e.key === "Enter") { e.preventDefault(); f.blur(); } });
+  box.addEventListener("focusout", () => setTimeout(renderMshots, 0));
   $("copyMeasures").addEventListener("click", async () => {
     const blk = measureBlock(); if (blk) { setStatus(blk, true); return; }
     const t = measuresPlain(); if (!t) { setStatus("Nessuna misura confermata da copiare.", true); return; }
@@ -710,7 +799,7 @@ function addFiles(list) {
   $("status").classList.remove("err");
   for (const f of files) {
     if (S.items.length >= MAX) { skipped++; continue; }
-    const nit = newItem(f, { incoming: true }); nit.mfresh = true; startItem(nit);
+    const nit = newItem(f, { incoming: true }); startItem(nit);
   }
   refresh(); sizeChartSoon();   // la scheda misure torna in fondo
   if (skipped) setStatus(`Massimo ${MAX} foto: ${skipped} non aggiunte.`, true);
@@ -1055,9 +1144,8 @@ function onDragEnd(e) {
   setTimeout(() => el.classList.remove("dropping"), 260);
   refresh();
   if (d.to !== d.from) {
-    S.items.forEach(i => { if (measureRoleOf(i)) i.mfresh = true; });   // conta il nuovo ordine: le foto 1-5 si rileggono
     const r = measureRoleOf(d.it);
-    setStatus(r ? `Foto ${d.to + 1}: la leggo come misura «${MEASURE_NAMES[r]}».` : d.it === coverItem() ? "Nuova copertina impostata." : `Foto spostata in posizione ${d.to + 1}.`);
+    setStatus(r ? `Foto ${d.to + 1}: conta come misura «${MEASURE_NAMES[r]}».` : d.it === coverItem() ? "Nuova copertina impostata." : `Foto spostata in posizione ${d.to + 1}.`);
   }
 }
 
