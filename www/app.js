@@ -1376,7 +1376,30 @@ function appToast(msg) {
   t.textContent = msg; t.classList.remove("show"); void t.offsetWidth; t.classList.add("show");
   clearTimeout(t._h); t._h = setTimeout(() => t.classList.remove("show"), 4500);
 }
-const LAVORI = { cover: "copertina: capo appeso alla gruccia contro un muro, OPPURE indossato dalla persona della foto modello se nella foto modello c'è una persona (decidi tu guardando la foto modello)", front: "fronte in piano: capo steso su superficie chiara, foto dall'alto", back: "retro in piano: capo steso girato su superficie chiara, foto dall'alto" };
+// Tipo di copertina scelto dall'utente (Appeso / In piano / Indossato), ricordato per categoria.
+const COVER_STYLES = {
+  hang: { label: "Appeso", lavoro: "copertina APPESA (caso A): capo appeso alla gruccia contro un muro chiaro" },
+  flat: { label: "In piano", lavoro: "copertina IN PIANO (caso C): capo steso su una superficie chiara e uniforme, visto dall'alto, maniche distese, luce naturale morbida; dalla foto modello solo luce e sfondo" },
+  worn: { label: "Indossato", lavoro: "copertina INDOSSATA (caso B): il capo indossato dalla persona della foto modello, oppure da una modella/un modello realistico inventato se non c'è una persona" }
+};
+const coverStyleKey = () => "ll_cover_style_" + S.cat;
+function coverStyle() { const v = store.get(coverStyleKey(), "hang"); return COVER_STYLES[v] ? v : "hang"; }
+function setCoverStyle(v) { if (COVER_STYLES[v]) store.set(coverStyleKey(), v); }
+const LAVORI = { cover: COVER_STYLES.hang.lavoro, front: "fronte in piano: capo steso su superficie chiara, foto dall'alto", back: "retro in piano: capo steso girato su superficie chiara, foto dall'alto" };
+const lavoroOf = job => job.lavoro || (job.kind === "cover" || !job.kind ? COVER_STYLES[job.style || coverStyle()].lavoro : LAVORI[job.kind]);
+const isFlatJob = job => !job.lavoro && ((job.kind === "cover" || !job.kind) ? (job.style || coverStyle()) === "flat" : job.kind === "front" || job.kind === "back");
+// foto in piano: il prompt del fotografo deve descrivere la scena dall'alto e non nominare mai grucce,
+// ganci, muri, manichini o persone (una parola nominata tende a comparire nella foto)
+const FLAT_BAD = /\b(hangers?|hanging|hung|hook|hooks|wall|walls|mannequin|dress form|person|people|human|woman|man|model wearing|worn by|wearing)\b/i;
+const FLAT_GOOD = /flat[- ]?lay|laid flat|lying flat|top[- ]down|from (directly )?above|overhead/i;
+function flatPromptProblem(b) {
+  const p = (b && b.prompt_fotografo) || "";
+  const bad = p.match(FLAT_BAD);
+  if (bad) return `il prompt_fotografo nomina «${bad[0]}»: per una foto IN PIANO descrivi solo la scena in positivo (capo steso sulla superficie, visto dall'alto) senza nominare grucce, ganci, muri, manichini o persone, nemmeno per escluderli`;
+  if (!FLAT_GOOD.test(p)) return "il prompt_fotografo non descrive una foto in piano vista dall'alto: inizia con \"Top-down flat lay photo of the garment from Image 1…\"";
+  return "";
+}
+window.LLFlatCheck = flatPromptProblem;   // per i test
 function knownInfo() { const d = getDetails(); return { categoria: S.cat, marca: d.brand, taglia: d.size, materiale: d.material }; }
 // l'analisi del regista compila i campi vuoti e alimenta la descrizione
 function applyAnalysis(an) {
@@ -1390,8 +1413,8 @@ function directorRun(job) {
     if (!flow) throw new Error("Il regista non è disponibile su questo telefono.");
     if (!apiKey) throw new Error("Per il regista serve la chiave Claude: aggiungila in Impostazioni.");
     if (!openaiKey) throw new Error("Per il fotografo serve la chiave OpenAI: aggiungila in Impostazioni.");
-    const reference = job.useRef ? await window.LLStyleRef.get() : null;
-    const r = await flow.run({ original: job.original, reference, lavoro: LAVORI[job.kind || "cover"], info: knownInfo(), title: job.title });
+    const reference = job.useRef ? await window.LLStyleRef.get(job.style || coverStyle()) : null;
+    const r = await flow.run({ original: job.original, reference, lavoro: lavoroOf(job), info: knownInfo(), title: job.title });
     if (r && r.brief) applyAnalysis(r.brief.analisi);
     return r;
   });
@@ -1498,11 +1521,13 @@ async function directorAuto(job, onStep) {
   if (!director) throw new Error("Il regista non è disponibile su questo telefono.");
   if (!apiKey) throw new Error("Per il regista serve la chiave Claude: aggiungila in Impostazioni.");
   if (!openaiKey) throw new Error("Per il fotografo serve la chiave OpenAI: aggiungila in Impostazioni.");
-  const reference = job.useRef ? await window.LLStyleRef.get() : null;
+  const style = job.style || coverStyle();
+  const reference = job.useRef ? await window.LLStyleRef.get((job.kind === "cover" || !job.kind) ? style : "flat") : null;
   const costs = { claude: 0, openai: 0 };
-  const lavoro = job.lavoro || LAVORI[job.kind || "cover"];
+  const lavoro = lavoroOf(Object.assign({}, job, { style }));
+  const validate = isFlatJob(Object.assign({}, job, { style })) ? flatPromptProblem : null;
   onStep && onStep("Il regista studia il capo…");
-  const b = await retryNet(() => director.brief({ original: job.original, reference, lavoro, info: job.info || knownInfo() }), onStep, "il regista");
+  const b = await retryNet(() => director.brief({ original: job.original, reference, lavoro, info: job.info || knownInfo(), validate }), onStep, "il regista");
   costs.claude += b.cost;
   const prompt = (b.brief.prompt_fotografo || "").trim();
   if (!prompt) throw new Error("Il regista non ha preparato le istruzioni. Riprova.");
@@ -1526,12 +1551,13 @@ async function createCover(it, useRef) {
   const titolo = t.titolo || [S.guidedTipo || "Articolo", d.brand, d.size && "taglia " + d.size].filter(Boolean).join(" ");
   const info = knownInfo();
   const original = await originalBlob(it);
+  const style = coverStyle();            // scelto ora: se poi cambi categoria, questo lavoro resta com'era
   if (A) { A.touch(artId, { titolo, descrizione: t.descrizione || "", hashtag: t.hashtag || [], status: "working", step: "In coda…" }); A.play(); }
   const job = async () => {
     await coverSlot();
     if (window.LLKeep) window.LLKeep.begin();
     try {
-      const r = await directorAuto({ original, kind: "cover", useRef, info }, step => A && A.touch(artId, { step }));
+      const r = await directorAuto({ original, kind: "cover", style, useRef, info }, step => A && A.touch(artId, { step }));
       if (A) { await A.addCover(artId, r.blob); A.touch(artId, { status: "ready", step: "" }); }
       if (S.archId === artId && S.items.includes(it)) {      // l'articolo è ancora aperto: diventa la copertina
         await useAiImage(it, r.blob);
@@ -1555,7 +1581,8 @@ async function createCover(it, useRef) {
 async function chatgptPrompt(it) {
   if (it.director && it.director.prompt) return it.director.prompt;
   if (!apiKey) throw new Error("Per preparare il prompt serve la chiave Claude (il regista).");
-  const r = await director.brief({ original: await originalBlob(it), reference: null, lavoro: LAVORI.cover, info: knownInfo() });
+  const flat = coverStyle() === "flat";
+  const r = await director.brief({ original: await originalBlob(it), reference: null, lavoro: COVER_STYLES[coverStyle()].lavoro, info: knownInfo(), validate: flat ? flatPromptProblem : null });
   applyAnalysis(r.brief.analisi);
   it.chatgptPrompt = r.brief.prompt_fotografo;
   return r.brief.prompt_fotografo;
@@ -1668,6 +1695,7 @@ section("studio", () => {
       return found ? `Ritaglio fatto su ${found} ${found === 1 ? "foto" : "foto"}. Le trovi in Carica.` : "Claude non ha trovato un ritaglio migliore: le foto restano com'erano.";
     },
     createCover: (it, useRef) => createCover(it, useRef),
+    coverStyle, setCoverStyle, coverStyles: COVER_STYLES, category: () => S.cat,
     async keepOriginal(list) { for (const it of list) await keepOriginal(it); return "Ripristinate le foto originali."; },
     async applyTilt(list, deg) {
       list.forEach(it => { it.tilt = deg; if (deg) it.edits.add("straighten"); else it.edits.delete("straighten"); });
@@ -1732,7 +1760,7 @@ section("servizio guidato", () => {
       if (r && r.brief) applyAnalysis(r.brief.analisi);
       return { choice: r && r.choice, blob: r && r.blob, record: r && r.choice === "ai" ? record(r) : null, costs: r && r.costs };
     },
-    styleRef: () => window.LLStyleRef.get(),
+    styleRef: () => window.LLStyleRef.get(coverStyle()),
     replaceGrid,
     getDetails, setDetails,
     setCategory,

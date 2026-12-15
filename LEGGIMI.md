@@ -59,7 +59,11 @@ Se chiudi l'app a metà, alla riapertura riprende da dove eri rimasto.
 Servono due chiavi, da inserire in **Impostazioni**: quella di **Anthropic** (testo, etichette, controllo dell'inquadratura) e quella di **OpenAI** (copertina e pulizia dello sfondo). Senza la chiave OpenAI puoi usare «Solo sistemazione locale», che è gratuita.
 
 ## Copertina con AI: Regista + Fotografo
-Nella scheda **AI** tocca **Crea copertina**.
+Nella scheda **Foto** scegli il **tipo di copertina** e tocca **Crea copertina**:
+- **Appeso**: su gruccia contro un muro chiaro;
+- **In piano**: steso su una superficie chiara, visto dall'alto, senza gruccia (dalla foto modello si prendono solo luce e sfondo);
+- **Indossato**: addosso alla persona della tua foto modello, o a una modella realistica.
+La scelta resta ricordata per ogni categoria. Ogni tipo ha la sua foto modello (Impostazioni → Stile copertina).
 1. 🎬 Il **regista** (Claude) studia il capo e la tua foto modello e prepara le istruzioni.
 2. Ti mostra la **Sintesi del lavoro**: cosa ha visto, cosa farà il fotografo, cosa controllerà e il costo stimato.
    - **Procedi**: parte lo scatto (è l'unico pulsante che spende su OpenAI).

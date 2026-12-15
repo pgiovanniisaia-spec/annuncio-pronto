@@ -106,12 +106,26 @@
 
     // copertina con AI: Regista (Claude) + Fotografo (OpenAI). Nessuna opzione preimpostata:
     // decide il regista partendo dal capo e dalla foto modello.
-    let hasRef = false;
-    if (window.LLStyleRef) {
-      window.LLStyleRef.mount($("aiRefBox"));
-      const onRef = b => { hasRef = !!b; $("aiUseRef").closest("label").hidden = !b; };
-      window.LLStyleRef.get().then(onRef); window.LLStyleRef.onChange(onRef);
+    // tipo di copertina (Appeso / In piano / Indossato), ricordato per categoria; ogni tipo ha la sua foto modello
+    let hasRef = false, drawn = "";
+    const STYLE_HINT = {
+      hang: "Su gruccia, contro un muro chiaro.",
+      flat: "Steso su una superficie chiara, visto dall'alto, senza gruccia. Dalla foto modello prendo solo luce e sfondo.",
+      worn: "Indossato dalla persona della tua foto modello, o da una modella realistica se non ce l'hai."
+    };
+    const onRef = () => { if (!window.LLStyleRef) return; window.LLStyleRef.get(api.coverStyle()).then(b => { hasRef = !!b; $("aiUseRef").closest("label").hidden = !b; }); };
+    function drawStyle(force) {
+      const v = api.coverStyle(), key = v + "|" + api.category();
+      if (!force && key === drawn) return;
+      drawn = key;
+      [...$("coverStyle").children].forEach(b => b.setAttribute("aria-pressed", String(b.dataset.v === v)));
+      $("coverStyleHint").textContent = STYLE_HINT[v] + " Ricordato per " + api.category() + ".";
+      if (window.LLStyleRef) window.LLStyleRef.mount($("aiRefBox"), v);
+      onRef();
     }
+    $("coverStyle").addEventListener("click", e => { const b = e.target.closest("[data-v]"); if (!b) return; api.setCoverStyle(b.dataset.v); drawStyle(true); });
+    if (window.LLStyleRef) window.LLStyleRef.onChange(onRef);
+    drawStyle(true);
     $("aiCover").addEventListener("click", async () => {
       const list = api.items(), it = selected()[0] || list[0];
       if (!it) { status("Aggiungi prima una foto in Carica.", true); return; }
@@ -121,6 +135,6 @@
       finally { busy = false; sync(); }
     });
 
-    return { sync, updateCost: () => {} };
+    return { sync: () => { sync(); drawStyle(); }, updateCost: () => {} };
   };
 })();

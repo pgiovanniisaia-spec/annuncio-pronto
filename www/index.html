@@ -82,7 +82,16 @@
 
   <section class="panel cover-ai">
     <div class="step"><h2>Copertina con AI</h2><span class="pill">Regista + Fotografo</span></div>
-    <p class="hint">🎬 Il <b>regista</b> (Claude) studia il capo e la foto modello e decide scena, gruccia e luce. 📷 Il <b>fotografo</b> (OpenAI) fa uno scatto. Prima ti mostro la sintesi del lavoro e il costo: decidi tu.</p>
+    <p class="hint">🎬 Il <b>regista</b> (Claude) studia il capo e la foto modello e prepara la scena. 📷 Il <b>fotografo</b> (OpenAI) fa uno scatto.</p>
+    <div class="field">
+      <span class="label">Tipo di copertina</span>
+      <div class="seg" id="coverStyle" role="group" aria-label="Tipo di copertina">
+        <button type="button" data-v="hang" aria-pressed="true">Appeso</button>
+        <button type="button" data-v="flat" aria-pressed="false">In piano</button>
+        <button type="button" data-v="worn" aria-pressed="false">Indossato</button>
+      </div>
+      <span class="hint" id="coverStyleHint"></span>
+    </div>
     <div id="aiRefBox"></div>
     <label class="toggle"><input type="checkbox" id="aiUseRef" checked> Usa la foto di riferimento stile</label>
     <button class="go" type="button" id="aiCover">Crea copertina</button>

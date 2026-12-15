@@ -18,49 +18,78 @@
   const get = k => tx("readonly", s => s.get(k)).catch(() => null);
   const put = (k, v) => tx("readwrite", s => s.put(v, k)).catch(() => {});
 
-  let list = null, def = null, listeners = [], loading = null;
+  // Foto modello per tipo di copertina: "hang" (appeso), "flat" (in piano), "worn" (indossato).
+  // Ogni foto ha `uses` (per quali tipi vale) e ogni tipo ha la sua predefinita (`defaults`).
+  // Le foto salvate prima di questa versione valgono per appeso e indossato (il regista vedeva la persona).
+  const USES = ["hang", "flat", "worn"];
+  const USE_LABEL = { hang: "Appeso", flat: "In piano", worn: "Indossato" };
+  const USE_HINT = {
+    hang: "Il regista ne copia scena, luce e inquadratura, mai il capo.",
+    flat: "Dalla foto modello prendo solo luce e sfondo (superficie), mai la posa.",
+    worn: "Il capo viene indossato dalla persona di questa foto (stessa posa e luce)."
+  };
+  let list = null, defaults = null, listeners = [], loading = null;
   const LLErr = () => window.LLError || { show() {} };
   // errore mostrato all'utente in italiano (titolo, cosa fare) + dettaglio tecnico nascosto
   const fail = (e, title, text) => LLErr().show({ title: title || "Questa foto non si apre", text: text || "Prova a ricaricarla o scegline un'altra (meglio in formato JPG).", detail: (e && e.message) || String(e || "") });
-  function load() { return loading || (loading = doLoad().catch(e => { list = list || []; loading = null; throw e; })); }
+  const useOf = u => (USES.includes(u) ? u : "hang");
+  const usesOf = x => (Array.isArray(x.uses) && x.uses.length ? x.uses : ["hang", "worn"]);
+  function load() { return loading || (loading = doLoad().catch(e => { list = list || []; defaults = defaults || {}; loading = null; throw e; })); }
   async function doLoad() {
     list = (await get("list")) || [];
-    def = (await get("default")) || null;
-    const old = await get("style");                       // foto unica della versione precedente
-    if (old && !list.length) { const id = "s" + Date.now(); list.push({ id, blob: old }); def = id; await save(); }
+    defaults = (await get("defaults")) || null;
+    if (!defaults) {                                       // versione precedente: una sola predefinita
+      const def = (await get("default")) || null;
+      defaults = { hang: def, flat: null, worn: def };
+    }
+    const old = await get("style");                       // foto unica della versione ancora prima
+    if (old && !list.length) { const id = "s" + Date.now(); list.push({ id, blob: old }); defaults.hang = defaults.worn = id; await save(); }
     // controllo delle foto salvate: quelle rovinate non si usano e si segnalano (una volta)
     let bad = 0;
     for (const x of list) { x.bad = !(window.LLImg ? await window.LLImg.canOpen(x.blob) : true); if (x.bad) bad++; }
     if (bad) LLErr().show({ title: bad === 1 ? "Una foto modello salvata non si apre" : `${bad} foto modello salvate non si aprono`,
       text: "Non la uso per le copertine. Eliminala in Impostazioni → Stile copertina e scegline un'altra.", detail: "listlab-ref: " + list.filter(x => x.bad).map(x => x.id + " (" + ((x.blob && x.blob.type) || "?") + ", " + ((x.blob && x.blob.size) || 0) + " byte)").join(", ") });
   }
-  async function save() { await put("list", list.map(x => ({ id: x.id, blob: x.blob }))); await put("default", def); }
-  const notify = () => { const b = current(); listeners.forEach(f => { try { f(b); } catch (_) {} }); };
-  const current = () => { const it = list && list.find(x => x.id === def && !x.bad); return it ? it.blob : null; };
+  async function save() { await put("list", list.map(x => ({ id: x.id, blob: x.blob, uses: x.uses }))); await put("defaults", defaults); }
+  const notify = () => { listeners.forEach(f => { try { f(); } catch (_) {} }); };
+  const current = use => {
+    const id = defaults && defaults[useOf(use)];
+    const it = list && list.find(x => x.id === id && !x.bad && usesOf(x).includes(useOf(use)));
+    return it ? it.blob : null;
+  };
+  const firstFor = use => { const x = list.find(y => !y.bad && usesOf(y).includes(use)); return x ? x.id : null; };
 
   const StyleRef = {
-    async get() { try { await load(); } catch (_) { return null; } return current(); },
+    USES, USE_LABEL,
+    /** Foto modello predefinita per quel tipo di copertina (null se non c'è). */
+    async get(use) { try { await load(); } catch (_) { return null; } return current(use); },
     async all() { try { await load(); } catch (_) { return []; } return list.slice(); },
-    defaultId: () => def,
-    async add(blob, makeDefault) {
+    defaultId: use => (defaults ? defaults[useOf(use)] : null),
+    async add(blob, makeDefault, use) {
       await load();
+      use = useOf(use);
       const c = await toCanvas(blob, 1024), b = await new Promise(r => c.toBlob(r, "image/jpeg", 0.92));
       if (!b) throw (window.LLImg ? window.LLImg.badImage("conversione JPEG") : new Error("conversione JPEG"));
       const id = "s" + Date.now() + Math.random().toString(36).slice(2, 5);
-      list.push({ id, blob: b }); if (makeDefault || !def) def = id;
+      list.push({ id, blob: b, uses: [use] }); if (makeDefault || !current(use)) defaults[use] = id;
       await save(); notify(); return id;
     },
-    async set(blob) { return StyleRef.add(blob, true); },
-    async setDefault(id) { await load(); def = id; await save(); notify(); },
-    async remove(id) { await load(); list = list.filter(x => x.id !== id); if (def === id) def = list[0] ? list[0].id : null; await save(); notify(); },
-    async clear() { await load(); def = null; await save(); notify(); },     // nessuna foto modello in uso
+    async set(blob, use) { return StyleRef.add(blob, true, use); },
+    async setDefault(id, use) { await load(); defaults[useOf(use)] = id; await save(); notify(); },
+    async remove(id) {
+      await load(); list = list.filter(x => x.id !== id);
+      USES.forEach(u => { if (defaults[u] === id) defaults[u] = firstFor(u); });
+      await save(); notify();
+    },
+    async clear(use) { await load(); defaults[useOf(use)] = null; await save(); notify(); },     // nessuna foto modello in uso per quel tipo
     onChange(f) { listeners.push(f); return () => { listeners = listeners.filter(x => x !== f); }; },
 
-    // riquadro compatto: foto modello in uso, «Cambia» (aggiunge e usa una nuova foto), «Togli»
-    mount(host) {
+    // riquadro compatto per un tipo di copertina: foto modello in uso, «Cambia» (aggiunge e usa una nuova foto), «Togli»
+    mount(host, use) {
+      use = useOf(use);
       host.classList.add("refbox");
       host.innerHTML = `<img class="ref-thumb" alt="" hidden><span class="ref-ph" aria-hidden="true">🖼️</span>
-        <div class="ref-txt"><strong>Foto modello (stile)</strong><small>Il regista ne copia scena, luce e inquadratura, mai il capo. Puoi salvarne più di una in Impostazioni.</small></div>
+        <div class="ref-txt"><strong>Foto modello · ${USE_LABEL[use]}</strong><small>${USE_HINT[use]} Puoi salvarne più di una in Impostazioni.</small></div>
         <div class="ref-btns"><button type="button" class="btn small" data-ref="pick">Scegli</button><button type="button" class="linkbtn" data-ref="clear" hidden>Togli</button></div>`;
       const img = host.querySelector(".ref-thumb"), ph = host.querySelector(".ref-ph"), pick = host.querySelector('[data-ref="pick"]'), clr = host.querySelector('[data-ref="clear"]');
       let u = null;
@@ -69,36 +98,39 @@
         img.hidden = !b; ph.hidden = !!b; if (b) img.src = u;
         pick.textContent = b ? "Cambia" : "Scegli"; clr.hidden = !b;
       };
-      StyleRef.get().then(show, () => show(null));
-      const off = StyleRef.onChange(show);
+      const refresh = () => StyleRef.get(use).then(show, () => show(null));
+      refresh();
+      const off = StyleRef.onChange(refresh);
       host._off && host._off(); host._off = off;
       host.onclick = async e => {
         const b = e.target.closest("[data-ref]"); if (!b) return;
         try {
-          if (b.dataset.ref === "clear") return await StyleRef.clear();
-          const f = await pickImage(); if (f) await StyleRef.add(f, true);
+          if (b.dataset.ref === "clear") return await StyleRef.clear(use);
+          const f = await pickImage(); if (f) await StyleRef.add(f, true, use);
         } catch (err) { fail(err); }
       };
     },
 
-    // gestore completo (Impostazioni → Stile copertina): tocca per renderla predefinita, × per eliminarla
+    // gestore completo (Impostazioni → Stile copertina): una sezione per tipo; tocca per renderla
+    // predefinita di quel tipo, × per eliminarla
     async manage(host) {
       try { await load(); } catch (err) { fail(err, "Le foto modello non si aprono", "Riapri l'app e riprova."); return; }
       const urls = [];
       const draw = () => {
         urls.splice(0).forEach(x => URL.revokeObjectURL(x));
-        host.innerHTML = `<div class="ref-grid">${list.map(x => { const u = URL.createObjectURL(x.blob); urls.push(u);
-          return `<div class="ref-cell${x.id === def ? " on" : ""}${x.bad ? " bad" : ""}"><button type="button" class="ref-pick" data-id="${x.id}" aria-pressed="${x.id === def}" aria-label="Usa come predefinita" ${x.bad ? "disabled" : ""}>${x.bad ? `<span class="ref-bad">Non si apre: eliminala</span>` : `<img src="${u}" alt="">`}</button>
-            <button type="button" class="ref-del" data-del="${x.id}" aria-label="Elimina">×</button>${x.id === def && !x.bad ? `<span class="ref-def">Predefinita</span>` : ""}</div>`; }).join("")}
-          <button type="button" class="ref-add" data-add="1"><span>+</span>Aggiungi foto modello</button></div>`;
+        host.innerHTML = USES.map(use => `<div class="ref-sec"><strong class="ref-sec-t">${USE_LABEL[use]}</strong><span class="hint">${USE_HINT[use]}</span>
+          <div class="ref-grid">${list.filter(x => usesOf(x).includes(use)).map(x => { const u = URL.createObjectURL(x.blob); urls.push(u); const on = defaults[use] === x.id && !x.bad;
+            return `<div class="ref-cell${on ? " on" : ""}${x.bad ? " bad" : ""}"><button type="button" class="ref-pick" data-id="${x.id}" data-use="${use}" aria-pressed="${on}" aria-label="Usa come predefinita per ${USE_LABEL[use]}" ${x.bad ? "disabled" : ""}>${x.bad ? `<span class="ref-bad">Non si apre: eliminala</span>` : `<img src="${u}" alt="">`}</button>
+              <button type="button" class="ref-del" data-del="${x.id}" aria-label="Elimina">×</button>${on ? `<span class="ref-def">Predefinita</span>` : ""}</div>`; }).join("")}
+            <button type="button" class="ref-add" data-add="${use}"><span>+</span>Aggiungi</button></div></div>`).join("");
       };
       draw(); StyleRef.onChange(draw);
       host.onclick = async e => {
         const p = e.target.closest("[data-id]"), d = e.target.closest("[data-del]"), a = e.target.closest("[data-add]");
         try {
           if (d) return await StyleRef.remove(d.dataset.del);
-          if (p) return await StyleRef.setDefault(p.dataset.id);
-          if (a) { const f = await pickImage(); if (f) await StyleRef.add(f, !current()); }
+          if (p) return await StyleRef.setDefault(p.dataset.id, p.dataset.use);
+          if (a) { const f = await pickImage(); if (f) await StyleRef.add(f, false, a.dataset.add); }
         } catch (err) { fail(err); }
       };
     }

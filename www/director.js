@@ -40,7 +40,8 @@
       const imgs = [await toJpeg1024(o.original)];
       if (o.reference) imgs.push(await toJpeg1024(o.reference));
       const text = P.briefRequest({ lavoro: o.lavoro, hasRef: !!o.reference, info: o.info || {}, previous: o.previous || null, correction: o.correction || "" });
-      const r = await claude(imgs, text, P.BRIEF_TOOL, x => window.LLClaude.need(x, ["visto", "sintesi", "prompt_fotografo", "checklist"]));
+      // o.validate (facoltativo): controllo in più sul brief, es. copertina in piano senza gruccia
+      const r = await claude(imgs, text, P.BRIEF_TOOL, x => window.LLClaude.need(x, ["visto", "sintesi", "prompt_fotografo", "checklist"]) || (o.validate ? o.validate(x) : ""));
       const b = r.json;
       b.sintesi = Array.isArray(b.sintesi) ? b.sintesi : [];
       b.checklist = Array.isArray(b.checklist) ? b.checklist : [];
