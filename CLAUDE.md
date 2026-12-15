@@ -143,3 +143,8 @@ Il workflow mette in `~/.android/debug.keystore` il secret `DEBUG_KEYSTORE_BASE6
 - Foto in entrata: niente più doppia decodifica: i JPEG si puliscono senza ricomprimere (`cleanJpeg`), poi una sola decodifica ridotta per la griglia. Misurato: 6 foto da 12 MP con CPU 4× più lenta da 7,3 s a 2,8 s.
 - Script caricati solo quando servono con `loadScript` in app.js: `director-ui.js` (`getFlow()`, solo per «Controllo regista» nel visualizzatore), `backup.js` (`getBackup()`, Esporta/Importa), già prima `vendor/jszip.min.js` e `vendor/heic2any.min.js`. JS caricato all'avvio da 342 KB (21 file) a 248 KB (17 file); CSS da 51 a 41 KB.
 - Foto modello salvate: il controllo «si apre?» le decodifica in miniatura (`canOpen` con `resizeWidth: 32`).
+
+## Impostazioni → «Credito e consumi»
+- Riepilogo calcolato dall'app (`renderUsage` in app.js): Oggi / Questo mese / Mese scorso / Totale registrato, diviso Claude / OpenAI con il numero di chiamate, e i 3 articoli più costosi (titolo dal Magazzino via `archId`). Registro per giorno `ll_cost_days` (`addCostDay`, dall'evento `ll-cost`; la prima volta i costi per articolo di `ll_costs` vanno sul giorno della loro ultima chiamata).
+- Limite mensile facoltativo (`ll_budget`): barra e avviso (`appToast`) una volta al mese quando si supera (`ll_budget_warned`).
+- «Ricarica Claude» / «Ricarica OpenAI» e «Consumi su …» aprono le pagine ufficiali (`EXT`: platform.claude.com/spending/billing e /spending/api-usage — verificate; platform.openai.com/settings/organization/billing/overview e /usage) con `openExternal` (sul telefono `location.href` → Capacitor apre il browser). L'app non può ricaricare né leggere il saldo: serve una chiave admin che l'utente non ha.

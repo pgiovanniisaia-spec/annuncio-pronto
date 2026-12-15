@@ -135,7 +135,7 @@ function showTab(name) {
     if (b.dataset.tab === name) b.setAttribute("aria-current", "page"); else b.removeAttribute("aria-current");
   });
   if (name === "settings") {
-    showStorage();
+    showStorage(); renderUsage();
     $("apiKey").value = apiKey; segSet("model", model); $("settingsStatus").textContent = "";
     $("openaiKey").value = openaiKey; $("imgModel").value = imgModel; segSet("imgQuality", imgQuality);
   }
@@ -1324,9 +1324,82 @@ function coverThumb() {
 const COST_KEY = "ll_costs";
 function articleKey() { if (!S.archId) S.archId = S.histId ? String(S.histId) : ("a" + Date.now().toString(36)); return S.archId; }
 function costLedger() { try { return JSON.parse(store.get(COST_KEY, "{}")) || {}; } catch (_) { return {}; } }
+// consumi per GIORNO (per «Credito e consumi» in Impostazioni): localStorage "ll_cost_days"
+// { "AAAA-MM-GG": { claude, openai, calls } }, ultimi 400 giorni
+const DAYS_KEY = "ll_cost_days", BUDGET_KEY = "ll_budget";
+const dayKey = t => { const d = new Date(t); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; };
+function costDays() {
+  let D = null; try { D = JSON.parse(store.get(DAYS_KEY, "null")); } catch (_) {}
+  if (!D) {        // prima volta: i costi già registrati per articolo vanno sul giorno della loro ultima chiamata
+    D = {};
+    for (const c of Object.values(costLedger())) {
+      const k = dayKey(c.last || Date.now()), x = D[k] || (D[k] = { claude: 0, openai: 0, calls: 0 });
+      x.claude += c.claude || 0; x.openai += c.openai || 0; x.calls += c.calls || 0;
+    }
+    store.set(DAYS_KEY, JSON.stringify(D));
+  }
+  return D;
+}
+function addCostDay(d) {
+  const D = costDays(), k = dayKey(Date.now()), x = D[k] || (D[k] = { claude: 0, openai: 0, calls: 0 });
+  x[d.provider === "openai" ? "openai" : "claude"] += d.usd; x.calls++;
+  const keys = Object.keys(D).sort(); keys.slice(0, Math.max(0, keys.length - 400)).forEach(k2 => delete D[k2]);
+  store.set(DAYS_KEY, JSON.stringify(D));
+  // avviso una volta al mese quando si supera il limite scelto
+  const budget = Number(store.get(BUDGET_KEY, "0")) || 0, m = k.slice(0, 7);
+  if (budget > 0 && store.get("ll_budget_warned", "") !== m) {
+    const spent = sumDays(D, x2 => x2.startsWith(m)).total;
+    if (spent >= budget) { store.set("ll_budget_warned", m); appToast(`Attenzione: questo mese hai speso ${usdText(spent)} in AI, oltre il limite di ${usdText(budget)}.`); }
+  }
+}
+function sumDays(D, pick) {
+  const t = { claude: 0, openai: 0, calls: 0 };
+  for (const [k, x] of Object.entries(D)) if (pick(k)) { t.claude += x.claude || 0; t.openai += x.openai || 0; t.calls += x.calls || 0; }
+  t.total = t.claude + t.openai; return t;
+}
+const usdText = v => (v || 0).toLocaleString("it-IT", { minimumFractionDigits: (v || 0) < 0.1 ? 3 : 2, maximumFractionDigits: (v || 0) < 0.1 ? 3 : 2 }) + " $";
+// ---------- Impostazioni → «Credito e consumi» ----------
+// pagine ufficiali di ricarica e consumi (si aprono nel browser del telefono)
+const EXT = {
+  claudeBilling: "https://platform.claude.com/spending/billing",
+  claudeUsage: "https://platform.claude.com/spending/api-usage",
+  openaiBilling: "https://platform.openai.com/settings/organization/billing/overview",
+  openaiUsage: "https://platform.openai.com/usage"
+};
+// sul telefono un indirizzo esterno caricato dalla pagina lo apre Capacitor nel browser (l'app resta aperta)
+function openExternal(url) { if (native) location.href = url; else window.open(url, "_blank", "noopener"); }
+function renderUsage() {
+  const box = $("usageBox"); if (!box) return;
+  const D = costDays(), now = new Date(), today = dayKey(now.getTime()), m = today.slice(0, 7);
+  const prev = new Date(now.getFullYear(), now.getMonth() - 1, 1), pm = dayKey(prev.getTime()).slice(0, 7);
+  const L = costLedger(), all = { claude: 0, openai: 0, calls: 0 };
+  Object.values(L).forEach(c => { all.claude += c.claude || 0; all.openai += c.openai || 0; all.calls += c.calls || 0; });
+  all.total = all.claude + all.openai;
+  const rows = [["Oggi", sumDays(D, k => k === today)], ["Questo mese", sumDays(D, k => k.startsWith(m))], ["Mese scorso", sumDays(D, k => k.startsWith(pm))], ["Totale registrato", all]];
+  const budget = Number(store.get(BUDGET_KEY, "0")) || 0, month = rows[1][1].total;
+  // articoli più costosi (titolo dal Magazzino, se c'è)
+  let hist = []; try { hist = JSON.parse(store.get("ap_history", "[]")) || []; } catch (_) {}
+  const nameOf = k => { const e = hist.find(x => x.archId === k || String(x.id) === k); return e ? (e.titolo || (e.tipo || e.cat || "Articolo") + " · solo foto") : `Articolo del ${fmtDate(L[k].last || Date.now())}`; };
+  const top = Object.keys(L).map(k => [k, (L[k].claude || 0) + (L[k].openai || 0)]).filter(x => x[1] > 0).sort((a, b) => b[1] - a[1]).slice(0, 3);
+  const esc = t => String(t).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+  box.innerHTML = `<table class="usetab"><thead><tr><th></th><th>Claude</th><th>OpenAI</th><th>Totale</th></tr></thead><tbody>${rows.map(([t, x]) =>
+      `<tr><th>${t}<small>${x.calls} ${x.calls === 1 ? "chiamata" : "chiamate"}</small></th><td>${usdText(x.claude)}</td><td>${usdText(x.openai)}</td><td><b>${usdText(x.total)}</b></td></tr>`).join("")}</tbody></table>
+    ${budget > 0 ? `<div class="usebar${month >= budget ? " over" : ""}"><i style="width:${Math.min(100, month / budget * 100).toFixed(1)}%"></i></div>
+      <span class="hint">${month >= budget ? "Limite superato" : "Questo mese"}: ${usdText(month)} su ${usdText(budget)}</span>` : ""}
+    ${top.length ? `<span class="label">Articoli che sono costati di più</span><ol class="usetop">${top.map(([k, v]) => `<li><span>${esc(nameOf(k))}</span><b>${usdText(v)}</b></li>`).join("")}</ol>` : `<span class="hint">Nessun consumo registrato finora.</span>`}`;
+  const b = $("budget"); if (b && document.activeElement !== b) b.value = budget > 0 ? String(budget) : "";
+}
+section("credito e consumi", () => {
+  $("usagePanel").addEventListener("click", e => { const b = e.target.closest("[data-ext]"); if (b && EXT[b.dataset.ext]) openExternal(EXT[b.dataset.ext]); });
+  $("budget").addEventListener("change", () => {
+    const v = Number(String($("budget").value).replace(",", "."));
+    store.set(BUDGET_KEY, v > 0 ? String(v) : "0"); store.set("ll_budget_warned", ""); renderUsage();
+  });
+});
 section("costi per articolo", () => {
   window.addEventListener("ll-cost", e => {
     const d = e.detail || {}; if (!(d.usd > 0)) return;
+    try { addCostDay(d); } catch (_) {}
     const key = d.tag || articleKey(), L = costLedger(), c = L[key] || { claude: 0, openai: 0, calls: 0 };
     c[d.provider === "openai" ? "openai" : "claude"] += d.usd; c.calls++; c.last = Date.now();
     L[key] = c;
@@ -1334,6 +1407,7 @@ section("costi per articolo", () => {
     if (keys.length > 400) keys.sort((a, b) => (L[a].last || 0) - (L[b].last || 0)).slice(0, keys.length - 400).forEach(k => delete L[k]);
     store.set(COST_KEY, JSON.stringify(L));
     if (stock && currentTab === "stock") stock.render();
+    if (currentTab === "settings") renderUsage();
   });
 });
 function saveHistory(t, id) {

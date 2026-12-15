@@ -35,6 +35,9 @@ La barra in basso ha quattro schede. Le **Impostazioni** sono dietro l'ingranagg
 4. **Magazzino** — tutti gli articoli salvati con foto e stato (**Da pubblicare**, **Pubblicato**, **Venduto**).
    Tocca un articolo per cambiare lo stato, **Riapri** (torna in Carica con foto e testo), **Copia testo** o **Elimina**.
 
+## Credito e consumi
+In **Impostazioni → Credito e consumi** vedi quanto hai speso in AI oggi, questo mese, il mese scorso e in tutto (Claude e OpenAI separati) e quali articoli sono costati di più. **Ricarica Claude** e **Ricarica OpenAI** aprono la pagina di ricarica nel browser. Puoi anche scrivere un **limite mensile**: quando lo superi, l'app te lo dice.
+
 ## Foto al sicuro e backup
 - Ogni foto che carichi (anche **HEIC** dell'iPhone) viene salvata come JPEG dritto **senza la posizione GPS**. L'originale non viene mai sovrascritto: le foto sistemate e quelle fatte con l'AI sono versioni a parte.
 - Se chiudi l'app con un articolo aperto in **Carica**, alla riapertura lo ritrovi con foto, dati e testo.

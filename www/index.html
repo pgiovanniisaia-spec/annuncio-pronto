@@ -381,6 +381,24 @@
     <button class="btn primary" id="saveSettings" type="button">Salva impostazioni</button>
     <div class="status" id="settingsStatus" role="status"></div>
   </section>
+  <section class="panel" id="usagePanel">
+    <div class="step"><h2>Credito e consumi</h2></div>
+    <div class="usage" id="usageBox"></div>
+    <span class="label">Ricarica il credito</span>
+    <div class="toolbar">
+      <button class="btn primary" type="button" data-ext="claudeBilling">Ricarica Claude</button>
+      <button class="btn primary" type="button" data-ext="openaiBilling">Ricarica OpenAI</button>
+    </div>
+    <div class="linkrow">
+      <button class="linkbtn" type="button" data-ext="claudeUsage">Consumi su Anthropic</button>
+      <button class="linkbtn" type="button" data-ext="openaiUsage">Consumi su OpenAI</button>
+    </div>
+    <div class="field">
+      <label class="label" for="budget">Avvisami se in un mese spendo più di</label>
+      <div class="budget"><input type="number" inputmode="decimal" id="budget" min="0" step="any" placeholder="nessun limite"><span>$</span></div>
+    </div>
+    <span class="hint">Ricarica e saldo sono sui siti di Anthropic e OpenAI: il pulsante apre la pagina giusta nel browser (l'app non può pagare né leggere il saldo). I consumi qui sopra li calcola ListLab dai token di ogni chiamata, su questo telefono: sono molto vicini al reale.</span>
+  </section>
   <section class="panel" id="backupPanel">
     <div class="step"><h2>Backup e spazio</h2></div>
     <span class="hint" id="storageInfo">Controllo lo spazio…</span>
