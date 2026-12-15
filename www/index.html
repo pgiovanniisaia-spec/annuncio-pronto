@@ -25,15 +25,6 @@
 </header>
   <p class="lead">Le foto dell'articolo: scatti guidati con regista e fotografo, poi ritocchi sulle foto caricate.</p>
 
-  <section class="panel" id="shotPlan">
-    <div class="step"><h2 id="shotPlanTitle">Scaletta foto</h2><span class="count" id="shotPlanCount"></span></div>
-    <span class="hint" id="shotPlanHint"></span>
-    <div class="plansteps" id="shotPlanList"></div>
-    <label class="toggle"><input type="checkbox" data-photos-only> Solo foto (senza descrizione)</label>
-    <button class="go" type="button" id="shotPlanGo">Inizia gli scatti</button>
-    <button class="linkbtn" type="button" id="shotPlanNew" hidden>Annulla questo articolo e ricomincia</button>
-  </section>
-
   <section class="panel">
     <div class="step"><h2>Foto</h2><span class="count" id="aiSelCount"></span></div>
     <div class="strip" id="aiStrip" role="listbox" aria-multiselectable="true" aria-label="Foto dell'annuncio"></div>
@@ -126,26 +117,12 @@
 
   <section class="panel" id="planPanel">
     <div class="step"><span class="n">1</span><h2>Nuovo articolo</h2></div>
-    <div class="plan-active" id="planActive" hidden></div>
-    <div id="planSetup">
-      <div class="field">
-        <span class="label">Cosa vuoi fare?</span>
-        <div class="seg" data-mode-seg role="group" aria-label="Cosa vuoi fare">
-          <button type="button" data-v="full" aria-pressed="true">Foto + descrizione</button>
-          <button type="button" data-v="photos" aria-pressed="false">Solo foto</button>
-        </div>
+    <div class="field">
+      <span class="label">Cosa vuoi fare?</span>
+      <div class="seg" data-mode-seg role="group" aria-label="Cosa vuoi fare">
+        <button type="button" data-v="full" aria-pressed="true">Foto + descrizione</button>
+        <button type="button" data-v="photos" aria-pressed="false">Solo foto</button>
       </div>
-      <div class="field">
-        <span class="label">Che cosa vendi?</span>
-        <div class="seg" id="planCat" role="group" aria-label="Categoria"></div>
-      </div>
-      <div class="field" id="planStepsField">
-        <span class="label">Scatti da fare</span>
-        <div class="plansteps" id="planSteps"></div>
-        <span class="hint">Spegni gli scatti che non ti servono. La scaletta ti segue nella scheda Foto, dove puoi ancora cambiarla.</span>
-      </div>
-      <button class="go" type="button" id="planStart">Inizia gli scatti</button>
-      <span class="hint" id="planFreeHint" hidden>Carica le tue foto qui sotto: le sistemo subito. Poi puoi ritoccarle nella scheda Foto.</span>
     </div>
   </section>
 
@@ -194,6 +171,11 @@
         <label><span>Lunghezza</span><input type="number" inputmode="decimal" enterkeyhint="next" id="mLength" min="0" max="300" placeholder="cm"></label>
         <label><span>Manica</span><input type="number" inputmode="decimal" enterkeyhint="next" id="mSleeve" min="0" max="300" placeholder="cm"></label>
         <label><span>Fondo (larghezza orlo)</span><input type="number" inputmode="decimal" enterkeyhint="done" id="mHem" min="0" max="300" placeholder="cm"></label>
+      </div>
+      <div class="mshots" id="mshots">
+        <div class="mshots-head"><strong>📏 Misure dalle foto</strong>
+          <span class="hint">Stendi il capo, metti il metro teso sulla misura come nel disegno e scatta dall'alto con la bolla verde. Leggo il metro e ti propongo la misura: la confermi tu.</span></div>
+        <div id="mshotList"></div>
       </div>
       <label class="toggle"><input type="checkbox" id="sizeChartOn" checked> Aggiungi la scheda misure alle foto (ultima foto)</label>
     </div>
@@ -487,9 +469,7 @@
 <script src="presets.js"></script>
 <script src="stock.js"></script>
 <script src="backup.js"></script>
-<script src="quality.js"></script>
 <script src="guided-camera.js"></script>
-<script src="guided.js"></script>
 <script src="viewer.js"></script>
 <script src="studio.js"></script>
 <script src="archive.js"></script>

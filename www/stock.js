@@ -2,7 +2,7 @@
 // Ogni articolo: testo dell'annuncio (o "solo foto"), miniatura, stato (da pubblicare / pubblicato /
 // venduto) e le foto finali in ordine, così si può riaprire in «Carica».
 // Dati: localStorage "ap_history" (stesso formato di prima + status, photosOnly, details, photos);
-// foto: IndexedDB "listlab-stock" (separato da "listlab", che il servizio guidato svuota).
+// foto: IndexedDB "listlab-stock".
 // app.js lo crea con createStock(api).
 (function () {
   "use strict";

@@ -27,12 +27,9 @@ Costo indicativo: con "Veloce", meno di un centesimo per annuncio. Con "Più acc
 
 ## Le quattro schede
 La barra in basso ha quattro schede. Le **Impostazioni** sono dietro l'ingranaggio ⚙️ in alto a destra.
-1. **Carica** (gruccia) — il punto di partenza di ogni articolo. In «Nuovo articolo» scegli:
-   - **Foto + descrizione** oppure **Solo foto** (solo le foto, senza testo);
-   - che cosa vendi (oggi: Cappotto; oppure «Altro · carico io le foto»);
-   - gli **scatti da fare** (copertina 3/4, indossato facoltativo, fronte, retro): spegni quelli che non ti servono.
-   Poi tocca **Inizia gli scatti**, oppure carica tu le foto più in basso.
-2. **Foto** — la scaletta dell'articolo (puoi ancora accendere o spegnere scatti), i ritocchi e la Copertina con AI.
+1. **Carica** (gruccia) — il punto di partenza di ogni articolo: scegli **Foto + descrizione** oppure **Solo foto**,
+   aggiungi le foto (galleria o fotocamera) e compila i dettagli, con le **Misure dalle foto**.
+2. **Foto** — il tipo di copertina (Appeso / In piano / Indossato), la Copertina con AI, la vestibilità e i ritocchi.
 3. **Descrizione** — il tuo modello di descrizione. Tocca **Usa l'esempio** e modificalo; le parole tra graffe
    ({marca}, {taglia}, {materiale}, {condizioni}, {misure}) vengono sostituite con i dati veri.
 4. **Magazzino** — tutti gli articoli salvati con foto e stato (**Da pubblicare**, **Pubblicato**, **Venduto**).
@@ -45,25 +42,9 @@ La barra in basso ha quattro schede. Le **Impostazioni** sono dietro l'ingranagg
 - Dopo ogni esportazione, gli articoli **venduti da più di 30 giorni** tengono solo anteprima e dati: le foto grandi restano nel file di backup.
 - In **Magazzino** vedi quanto è costato ogni articolo in AI (Claude + OpenAI).
 
-## Servizio guidato: un cappotto in pochi tocchi
-1. In **Carica** scegli **Cappotto**, controlla gli scatti da fare e tocca **Inizia gli scatti**.
-2. Segui la scaletta. Per ogni passo puoi usare **Scatta** o **Scegli dalla galleria**:
-   - **Copertina**: cappotto su una gruccia, appeso a una porta o a un gancio, contro un muro chiaro, con la luce di una finestra di lato. Tieni il telefono dritto, all'altezza del petto, a 1,5–2 m.
-   - **Fronte** e **Retro**: cappotto steso sul letto o sul pavimento, foto dall'alto con il telefono parallelo al piano.
-   - Nella fotocamera fai combaciare il cappotto con la **sagoma tratteggiata** e aspetta che la **bolla diventi verde**. Se compare «Luce scarsa», avvicinati alla finestra.
-   - Se una foto è mossa, scura, storta o il cappotto è tagliato, l'app chiede «Rifai lo scatto?».
-3. Con **+ Aggiungi dettaglio** fotografa le etichette (marca, taglia e composizione) ed eventualmente fodera, bottoni, difetti e la foto con il metro. Se vuoi, scrivi le misure.
-4. Tocca **Elabora e crea l'annuncio** (in modalità «Solo foto»: **Elabora le foto**; la descrizione la puoi scrivere dopo). Il lavoro sulle foto principali è già partito in sottofondo:
-   - la copertina diventa una foto da studio;
-   - fronte e retro vengono raddrizzati, ritagliati e ripuliti dal disordine;
-   - i dettagli restano foto vere.
-5. Per ogni foto modificata con l'AI confronti **prima/dopo** e scegli **Usa questa**, **Rifai** o **Tieni l'originale**.
-6. Marca, taglia e materiale vengono letti dalle etichette. Le foto vengono messe in ordine e titolo, descrizione e hashtag si scrivono da soli.
-7. Nella schermata **Annuncio pronto** tocca **Copia testo**, **Salva foto in ordine** (vanno nella Galleria, in una cartella con il titolo) oppure **Condividi**.
+## Misure dalle foto
+In **Carica → Dettagli** c'è **Misure dalle foto**: 5 scatti (lunghezza totale, larghezza del fondo, ascella-ascella, spalle, manica). Stendi il capo, metti il metro teso sulla misura come nel disegno e scatta dall'alto con la bolla verde. Claude legge il metro e ti propone la misura in **Carica → Dettagli**: «Letta» oppure «Stimata ±X cm» (se il metro non arrivava fino in fondo). Tocca **✓** se è giusta o scrivi il valore corretto. Finché non confermi, la misura non va nell'annuncio e l'annuncio non si copia.
 
-**Misure dalle foto.** Nella scaletta c'è la sezione **Misure dalle foto**: 5 scatti (lunghezza totale, larghezza del fondo, ascella-ascella, spalle, manica). Stendi il capo, metti il metro teso sulla misura come nel disegno e scatta dall'alto con la bolla verde. Claude legge il metro e ti propone la misura in **Carica → Dettagli**: «Letta» oppure «Stimata ±X cm» (se il metro non arrivava fino in fondo). Tocca **✓** se è giusta o scrivi il valore corretto. Finché non confermi, la misura non va nell'annuncio e l'annuncio non si copia.
-
-Se chiudi l'app a metà, alla riapertura riprende da dove eri rimasto.
 
 Servono due chiavi, da inserire in **Impostazioni**: quella di **Anthropic** (testo, etichette, controllo dell'inquadratura) e quella di **OpenAI** (copertina e pulizia dello sfondo). Senza la chiave OpenAI puoi usare «Solo sistemazione locale», che è gratuita.
 

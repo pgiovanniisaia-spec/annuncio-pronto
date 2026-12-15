@@ -1,5 +1,6 @@
 // Backup completo «Esporta / Importa»: un file ZIP con articoli e foto (Magazzino, con gli originali
 // collegati), Archivio, foto modello, articolo in corso (Carica e servizio guidato) e impostazioni.
+// (il vecchio archivio "listlab" del servizio guidato non c'è più: un backup vecchio che lo contiene lo ignora)
 // - Le chiavi API NON vengono mai esportate (ap_key, ap_openai_key): dopo l'importazione si reinseriscono.
 // - Ai JPEG vengono tolti i blocchi EXIF/XMP (niente posizione GPS) con LLImg.stripJpegMeta.
 // - Sul telefono lo ZIP si scrive a pezzi (Filesystem.appendFile), così anche backup grandi non riempiono
@@ -18,7 +19,6 @@
     { name: "listlab-stock", store: "photos" },     // Magazzino: foto finali e originali collegati
     { name: "listlab-archive", store: "photos" },   // Archivio (scatola): foto AI
     { name: "listlab-ref", store: "ref" },          // foto modello
-    { name: "listlab", store: "blobs" },            // servizio guidato in corso
     { name: "listlab-draft", store: "files" }       // articolo aperto in Carica
   ];
   const MERGE_BY_ID = ["ap_history", "ll_archive"];
@@ -177,7 +177,7 @@
       if (!ok.ok) return "";
       say("Importo…");
       const getFile = async f => { const zf = zip.file(f.path); if (!zf) return null; return new Blob([await zf.async("uint8array")], { type: f.type || "image/jpeg" }); };
-      const guidedHere = !!localStorage.getItem("ll_guided_v1");
+      const guidedHere = true;     // il servizio guidato non esiste più: i suoi dati vecchi non si importano
       // dati
       for (const [k, v] of Object.entries(meta.localStorage || {})) {
         if (SECRET.test(k) || !KEEP.test(k)) continue;

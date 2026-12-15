@@ -1,16 +1,22 @@
-// Fotocamera guidata del servizio guidato.
+// Fotocamera con la bolla per le «Misure dalle foto» (Carica → Dettagli).
 //  1) @capacitor-community/camera-preview (CameraPreview): anteprima dietro la pagina, con sopra
 //     sagoma tratteggiata, bolla (verde quando il telefono è dritto) e avviso di luce scarsa;
 //  2) se non parte: fotocamera di sistema (@capacitor/camera);
 //  3) nel browser: selettore file con capture="environment".
-// Uso: const cam = createGuidedCamera({ plugin, haptic }); const shot = await cam.open({ title, shape, level });
+// Uso: const cam = createGuidedCamera({ plugin, haptic }); const shot = await cam.openLevel({ title, hint });
 // shot = { blob, sensorTilt } oppure null se annullato.
 (function () {
   "use strict";
 
   window.createGuidedCamera = function createGuidedCamera(opts) {
     const plugin = opts.plugin, haptic = opts.haptic || (() => {});
-    const SHAPES = (window.LL_PRESETS && window.LL_PRESETS.SHAPES) || {};
+    const SHAPES = (window.LL_MEASURES && window.LL_MEASURES.SHAPES) || {};
+    // luminosità media (0–255) di un fotogramma piccolo: avviso «luce scarsa»
+    function brightness(c) {
+      const d = c.getContext("2d").getImageData(0, 0, c.width, c.height).data; let s = 0;
+      for (let i = 0; i < d.length; i += 4) s += 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2];
+      return s / (d.length / 4);
+    }
     let previewBroken = false;
 
     const b64ToBlob = (b64, type) => {
@@ -79,10 +85,7 @@
       }
     }
 
-    // ---------- fotocamera guidata ----------
-    // Fotocamera guidata (sagoma, bolla, avviso luce) TOLTA su richiesta dell'utente: si usa sempre la fotocamera
-    // normale del telefono. Il codice della versione guidata resta in guidedOpen, non usato.
-    async function open() { return systemCamera(); }
+    // ---------- fotocamera con la bolla ----------
     async function guidedOpen(o) {
       o = o || {};
       const CP = !previewBroken && plugin("CameraPreview");
@@ -121,10 +124,10 @@
             const r = await CP.captureSample({ quality: 25 });
             const img = new Image();
             img.onload = () => {
-              if (closed || !window.LLQuality) return;
+              if (closed) return;
               const c = document.createElement("canvas"); c.width = 64; c.height = 64;
               c.getContext("2d").drawImage(img, 0, 0, 64, 64);
-              light.hidden = window.LLQuality.brightness(c) >= 70;
+              light.hidden = brightness(c) >= 70;
             };
             img.src = "data:image/jpeg;base64," + stripPrefix(r && r.value);
           } catch (_) {}
@@ -157,10 +160,10 @@
       });
     }
 
-    // scatti misure: qui la bolla serve (telefono parallelo al piano), quindi si usa la fotocamera
-    // guidata con anteprima; se il plugin non parte si ripiega sulla fotocamera normale.
+    // scatti misure: la bolla serve (telefono parallelo al piano), quindi anteprima con la bolla;
+    // se il plugin non parte si ripiega sulla fotocamera normale, poi sul selettore di file.
     async function openLevel(o) { return guidedOpen(Object.assign({ level: "flat", shape: "detail" }, o || {})); }
 
-    return { open, openLevel, pickFile };
+    return { openLevel, pickFile };
   };
 })();

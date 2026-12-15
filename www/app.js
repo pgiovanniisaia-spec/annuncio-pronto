@@ -11,7 +11,8 @@ const WORK_SIDE = 1500;  // larghezza di decodifica della copia di lavoro
 const MEASURES = { shoulders: "mShoulders", pit: "mPit", length: "mLength", sleeve: "mSleeve", hem: "mHem" };
 // articolo aperto salvato da solo (bozza): usati da refresh(), che gira già all'avvio
 const DRAFT_KEY = "ll_draft";
-let draftTimer = 0, draftRestoring = false, draftSaving = false;
+// draftRestoring parte VERO: finché la bozza non è stata ripresa, refresh() all'avvio non deve sovrascriverla
+let draftTimer = 0, draftRestoring = true, draftSaving = false;
 const MEASURE_NAMES = { shoulders: "spalle", pit: "ascella-ascella", length: "lunghezza", sleeve: "manica", hem: "fondo (larghezza orlo)" };
 const S = { items: [], cat: "Scarpe", tone: "amichevole", fmt: "34", writing: false, text: null, histId: null };
 let nextId = 1;
@@ -139,7 +140,6 @@ function showTab(name) {
     $("openaiKey").value = openaiKey; $("imgModel").value = imgModel; segSet("imgQuality", imgQuality);
   }
   if (name === "ai" && studio) { studio.sync(); if (studio.updateCost) studio.updateCost(); }
-  if (name === "ai" || name === "home") renderPlan();
   if (name === "desc") { renderDescPreview(); updateDescNow(); }
   if (name === "stock" && stock) { stock.render(); updateFinish(); }
   if (name === "box" && window.LLArchive) window.LLArchive.render();
@@ -155,7 +155,6 @@ section("schede", () => {
 const mode = () => store.get("ll_mode", "full") === "photos" ? "photos" : "full";
 function setMode(v) {
   store.set("ll_mode", v === "photos" ? "photos" : "full");
-  if (guided && guided.session()) guided.setPhotosOnly(v === "photos");
   applyMode();
 }
 function applyMode() {
@@ -170,98 +169,6 @@ section("modalità", () => {
   document.querySelectorAll("[data-mode-seg]").forEach(g => g.addEventListener("click", e => { const b = e.target.closest("[data-v]"); if (b) setMode(b.dataset.v); }));
   document.querySelectorAll("[data-photos-only]").forEach(c => c.addEventListener("change", () => setMode(c.checked ? "photos" : "full")));
   applyMode();
-});
-
-// ---------- preimpostazione dell'articolo (Carica) e scaletta (Foto) ----------
-// In Carica si sceglie categoria e scatti; «Inizia gli scatti» apre il servizio guidato con quella
-// scaletta e passa alla scheda Foto. Nella scheda Foto la scaletta resta modificabile finché
-// non parte l'elaborazione (guided.setSteps).
-const planCat = () => store.get("ll_plan_cat", "cappotto");
-function planPresets() { const P = window.LL_PRESETS; return P ? P.ORDER.map(id => P.PRESETS[id]) : []; }
-function stepToggles(box, steps, isOn, onToggle, opts) {
-  box.innerHTML = "";
-  steps.forEach(st => {
-    const lab = document.createElement("label"); lab.className = "toggle planstep" + (st.done ? " done" : "");
-    const cb = document.createElement("input"); cb.type = "checkbox"; cb.checked = isOn(st); cb.disabled = !!(opts && opts.locked) || !!st.done;
-    cb.addEventListener("change", () => { if (!onToggle(st, cb.checked)) cb.checked = !cb.checked; });
-    const t = document.createElement("span"); t.textContent = st.title;
-    lab.append(cb, t);
-    if (st.done) { const ok = document.createElement("small"); ok.textContent = "fatta ✓"; lab.append(ok); }
-    box.append(lab);
-  });
-}
-// scaletta predefinita (salvata sul telefono per categoria): almeno uno scatto acceso
-function toggleDefault(id) {
-  return (st, on) => {
-    const L = window.LL_STEPS, P = window.LL_PRESETS.PRESETS;
-    let off = L.off(id);
-    off = on ? off.filter(x => x !== st.id) : off.concat(st.id);
-    if (P[id].steps.every(x => off.includes(x.id))) return false;
-    L.setOff(id, off); renderPlan(); return true;
-  };
-}
-function renderPlan() {
-  const P = window.LL_PRESETS, L = window.LL_STEPS; if (!P || !L || !$("planPanel")) return;
-  const sess = guided ? guided.session() : null, running = sess && sess.stage !== "ready";
-  const cat = planCat(), pr = P.PRESETS[cat], usable = pr && !pr.soon;
-  const stageTxt = s => ({ steps: "scatti", process: "elaborazione", review: "controllo prima/dopo" }[s.stage] || "");
-
-  // --- Carica
-  $("planActive").hidden = !running; $("planSetup").hidden = !!running;
-  if (running) {
-    $("planActive").innerHTML = `<div class="pa-txt"><strong>Articolo in corso: ${sess.name}</strong>
-      <span class="hint">${sess.done} di ${sess.total} scatti fatti${sess.details ? ` · ${sess.details} dettagli` : ""} · fase: ${stageTxt(sess)}${sess.photosOnly ? " · solo foto" : ""}</span></div>
-      <div class="toolbar"><button class="btn primary" type="button" data-plan="resume">Continua</button><button class="btn" type="button" data-plan="photos">Vai a Foto</button><button class="btn danger" type="button" data-plan="cancel">Annulla articolo</button></div>`;
-  }
-  $("planCat").innerHTML = planPresets().map(p => `<button type="button" data-v="${p.id}" aria-pressed="${cat === p.id}" ${p.soon ? "disabled" : ""}>${p.name}${p.soon ? " · presto" : ""}</button>`).join("")
-    + `<button type="button" data-v="free" aria-pressed="${cat === "free"}">Altro · carico io le foto</button>`;
-  $("planStepsField").hidden = !usable; $("planStart").hidden = !usable; $("planFreeHint").hidden = usable;
-  if (usable) stepToggles($("planSteps"), pr.steps, st => !L.off(cat).includes(st.id), toggleDefault(cat));
-
-  // --- Foto
-  const box = $("shotPlanList"), go = $("shotPlanGo");
-  $("shotPlanNew").hidden = !running;
-  if (running) {
-    const locked = sess.stage !== "steps";
-    $("shotPlanTitle").textContent = "Scaletta: " + sess.name;
-    $("shotPlanCount").textContent = `${sess.done}/${sess.total}`;
-    $("shotPlanHint").textContent = locked ? "Le foto sono in elaborazione: la scaletta non si può più cambiare." : "Accendi o spegni gli scatti di questo articolo. Gli scatti già fatti restano.";
-    box.hidden = false;
-    stepToggles(box, sess.steps, st => st.on, (st, on) => {
-      const ids = sess.steps.filter(x => x.id === st.id ? on : x.on).map(x => x.id);
-      return ids.length ? guided.setSteps(ids) : false;
-    }, { locked });
-    go.hidden = false; go.textContent = sess.stage === "steps" ? (sess.done ? "Continua gli scatti" : "Inizia gli scatti") : "Apri il servizio";
-  } else {
-    $("shotPlanTitle").textContent = "Scaletta foto";
-    $("shotPlanCount").textContent = "";
-    box.hidden = !usable; go.hidden = !usable;
-    $("shotPlanHint").textContent = usable ? `Preimpostata per «${pr.name}» (la scegli in Carica). Spegni quello che non ti serve, poi inizia.` : "In Carica hai scelto di caricare tu le foto: usa i ritocchi qui sotto.";
-    if (usable) { stepToggles(box, pr.steps, st => !L.off(cat).includes(st.id), toggleDefault(cat)); go.textContent = "Inizia gli scatti"; }
-  }
-}
-async function startPlan() {
-  clearMeasureProposals();
-  const cat = planCat(), L = window.LL_STEPS;
-  if (!guided || cat === "free") return;
-  showTab("ai");
-  await guided.start(cat, { photosOnly: mode() === "photos", steps: L.active(cat).map(x => x.id) });
-}
-section("preimpostazione", () => {
-  $("planCat").addEventListener("click", e => { const b = e.target.closest("[data-v]"); if (!b || b.disabled) return; store.set("ll_plan_cat", b.dataset.v); renderPlan(); });
-  $("planStart").addEventListener("click", startPlan);
-  $("shotPlanGo").addEventListener("click", () => { if (guided && guided.session() && guided.session().stage !== "ready") guided.resume(); else startPlan(); });
-  const cancel = async b => {
-    if (b.dataset.sure !== "1") { const old = b.textContent; b.dataset.sure = "1"; b.textContent = "Tocca di nuovo per annullare"; setTimeout(() => { b.dataset.sure = ""; b.textContent = old; }, 3000); return; }
-    b.dataset.sure = ""; await guided.cancel(); renderPlan();
-  };
-  $("shotPlanNew").addEventListener("click", e => cancel(e.currentTarget));
-  $("planActive").addEventListener("click", e => {
-    const b = e.target.closest("[data-plan]"); if (!b) return;
-    if (b.dataset.plan === "resume") guided.resume();
-    else if (b.dataset.plan === "photos") showTab("ai");
-    else cancel(b);
-  });
 });
 
 // ---------- modello di descrizione (scheda Descrizione) ----------
@@ -318,7 +225,7 @@ section("misure", () => {
 });
 
 // ---------- MISURE LETTE DALLE FOTO: proposta e conferma (come Vestiaire) ----------
-// Il servizio guidato fa una foto per misura (ruolo = chiave di MEASURES); readMeasure la fa leggere a
+// In Carica → Dettagli «Misure dalle foto»: una foto per misura (ruolo = chiave di MEASURES); readMeasure la fa leggere a
 // Claude e proposeMeasure la propone accanto al campo con il badge «Letta» o «Stimata ±X cm».
 // Il valore entra nel campo (e quindi in descrizione, scheda misure, vestibilità) SOLO dopo la conferma
 // (un tocco) o la correzione a mano; finché ci sono proposte in attesa l'annuncio non si copia.
@@ -336,7 +243,6 @@ function measureBlock() {
 function measureInputs(role, rootEl) {
   const list = [$(MEASURES[role])];
   if (rootEl && rootEl.querySelectorAll) rootEl.querySelectorAll(`[data-measure="${role}"]`).forEach(x => list.push(x));
-  document.querySelectorAll(`#guided [data-measure="${role}"]`).forEach(x => { if (!list.includes(x)) list.push(x); });
   return list.filter(Boolean);
 }
 function decorateMeasures(rootEl) {
@@ -373,18 +279,16 @@ function confirmMeasure(role, value) {
   measureInputs(role).forEach(inp => { inp.value = String(v); });
   logMeasure({ role, proposto: p.valore, tipo: p.tipo, margine: p.margine, confermato: v, corretto: Math.abs(v - p.valore) > 0.01, at: Date.now() });
   delete S.mprop[role]; saveMprop();
-  if (guided && guided.touch) guided.touch();      // il servizio guidato salva subito i dati aggiornati
-  decorateMeasures(document); sizeChartSoon(); refresh();
+  decorateMeasures(document); renderMshots(); sizeChartSoon(); refresh();
 }
 // un valore scritto a mano in un campo misure: se c'era una proposta vale come correzione
 function typedMeasure(role, value) {
   if (S.mprop[role] && String(value || "").trim()) return confirmMeasure(role, value);
   const id = MEASURES[role]; if (id && $(id).value !== value) $(id).value = value;
-  if (guided && guided.touch) guided.touch();
   sizeChartSoon();
 }
 function dropMeasureProposal(role) { if (S.mprop[role]) { delete S.mprop[role]; saveMprop(); decorateMeasures(document); refresh(); } }
-function clearMeasureProposals() { S.mprop = {}; saveMprop(); decorateMeasures(document); }
+function clearMeasureProposals() { S.mprop = {}; saveMprop(); decorateMeasures(document); clearMshots(); }
 section("misure dalle foto", () => {
   document.addEventListener("click", e => { const b = e.target.closest("[data-mconfirm]"); if (b) { e.preventDefault(); confirmMeasure(b.dataset.mconfirm); haptic(); } });
   for (const [role, id] of Object.entries(MEASURES)) $(id).addEventListener("change", () => { if (S.mprop[role] && $(id).value.trim()) confirmMeasure(role, $(id).value); });
@@ -474,6 +378,68 @@ function checkMeasure(r, o, tilted) {
   return { valore_cm: v, tipo, margine_cm: m, nota: String(r.nota || "").trim() };
 }
 
+// ---------- «Misure dalle foto» (Carica → Dettagli): 5 scatti, uno per misura ----------
+// Foto con la fotocamera con la bolla (guided-camera.js) o dalla galleria → JPEG senza GPS → readMeasure →
+// proposta da confermare. Stato (non le foto) in localStorage "ll_mshots"; anteprime solo in memoria.
+const MSHOT_KEY = "ll_mshots";
+S.mshots = (() => { try { return JSON.parse(store.get(MSHOT_KEY, "{}")) || {}; } catch (_) { return {}; } })();
+const mthumbs = new Map();
+let mcam = null;
+function saveMshots() { store.set(MSHOT_KEY, JSON.stringify(S.mshots)); }
+function clearMshots() { S.mshots = {}; saveMshots(); mthumbs.forEach(u => URL.revokeObjectURL(u)); mthumbs.clear(); renderMshots(); }
+function mshotStatus(st) {
+  if (!st) return "Da fare";
+  if (st.status === "reading") return "Leggo il metro…";
+  const r = st.reading; if (!r) return "Lettura interrotta: rifai la foto";
+  if (r.tipo === "illeggibile") return r.nota || "Non riesco a leggere il metro: rifai la foto";
+  const ok = !S.mprop[st.role];
+  return `${r.tipo === "letta" ? "Letta" : "Stimata"}: ${fmtCm(r.valore_cm)} cm${r.tipo === "stimata" ? " ±" + fmtCm(r.margine_cm) : ""}${ok ? " · confermata ✓" : " · conferma qui sopra"}`;
+}
+function renderMshots() {
+  const M = window.LL_MEASURES, box = $("mshotList"); if (!M || !box) return;
+  const esc = t => String(t == null ? "" : t).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+  box.innerHTML = M.SHOTS.map(m => {
+    const st = S.mshots[m.role] ? Object.assign({ role: m.role }, S.mshots[m.role]) : null, r = st && st.reading;
+    const cls = !st ? "" : st.status === "reading" ? " busy" : r && r.tipo !== "illeggibile" ? " ok" : " bad";
+    const th = mthumbs.get(m.role);
+    return `<div class="mrow${cls}" data-role="${m.role}">
+      <span class="mill">${M.ILL[m.role] || ""}</span>
+      <div class="mtxt"><strong>${esc(m.title)}</strong><small>${esc(m.tips[0])}</small><small class="mst">${esc(mshotStatus(st))}</small></div>
+      <div class="mbtns">${th ? `<img class="mthumb" src="${th}" alt="">` : ""}
+        <button type="button" class="btn small${st ? "" : " primary"}" data-mshot="${m.role}" ${st && st.status === "reading" ? "disabled" : ""}>${st ? "Rifai" : "📷 Scatta"}</button>
+        <button type="button" class="linkbtn" data-mgal="${m.role}">Galleria</button></div></div>`;
+  }).join("");
+}
+async function captureMshot(role, fromGallery) {
+  const M = window.LL_MEASURES, m = M && M.SHOTS.find(x => x.role === role); if (!m) return;
+  if (!apiKey) { setStatus("Per leggere il metro serve la chiave Claude: aggiungila in Impostazioni.", true); return; }
+  if (!mcam) mcam = window.createGuidedCamera({ plugin, haptic });
+  const shot = fromGallery ? await mcam.pickFile(false) : await mcam.openLevel({ title: m.title, hint: "Capo in piano, metro teso, telefono parallelo (bolla verde)" });
+  if (!shot || !shot.blob) return;
+  let raw;
+  try { raw = await window.LLImg.toJpeg(shot.blob, 4096, 0.95); }              // senza GPS, anche da HEIC
+  catch (e) { window.LLError && window.LLError.show({ detail: (e && e.message) || String(e), title: e && e.userTitle, text: e && e.userText }); return; }
+  if (mthumbs.has(role)) URL.revokeObjectURL(mthumbs.get(role));
+  mthumbs.set(role, URL.createObjectURL(raw));
+  S.mshots[role] = { status: "reading", at: Date.now() }; saveMshots(); renderMshots();
+  let r;
+  try { r = await readMeasure({ role, title: m.title, range: m.range, blob: raw, sensorTilt: shot.sensorTilt }); }
+  catch (e) { r = illegible((e && e.message) || "Lettura non riuscita: riprova."); }
+  S.mshots[role] = { status: "done", reading: r, at: Date.now() }; saveMshots();
+  if (r.tipo !== "illeggibile") proposeMeasure(role, r); else setStatus(m.title + ": " + r.nota, true);
+  renderMshots();
+}
+section("misure dalle foto: scatti", () => {
+  // una lettura rimasta a metà (app chiusa) non si può riprendere: la foto non è salvata
+  Object.values(S.mshots).forEach(st => { if (st.status === "reading") { st.status = "done"; st.reading = null; } });
+  saveMshots();
+  $("mshotList").addEventListener("click", e => {
+    const b = e.target.closest("[data-mshot],[data-mgal]"); if (!b || b.disabled) return;
+    captureMshot(b.dataset.mshot || b.dataset.mgal, !!b.dataset.mgal);
+  });
+  renderMshots();
+});
+
 // ---------- scheda misure: immagine con sagoma e misure, sempre ultima foto, si aggiorna da sola ----------
 let chartTimer = 0, chartSeq = 0;
 // lunghezza del capo nella scheda: scelta a mano (S.cut) oppure dedotta dalla misura Lunghezza
@@ -483,7 +449,7 @@ function showCut() { const v = coatCut(); document.querySelectorAll("#coatCut bu
 function chartTitle() {
   if (S.text && S.text.titolo) return S.text.titolo;
   const d = getDetails();
-  const tipo = S.guidedTipo || (S.cat === "Capispalla" ? "Capospalla" : "");
+  const tipo = S.cat === "Capispalla" ? "Capospalla" : "";
   return [tipo, d.brand, d.size && "taglia " + d.size].filter(Boolean).join(" ");
 }
 function sizeChartSoon() { clearTimeout(chartTimer); chartTimer = setTimeout(updateSizeChart, 700); }
@@ -556,7 +522,7 @@ function setCategory(v) {
   $("size").placeholder = hints[v] || "";
   $("measuresField").hidden = v === "Scarpe"; sizeChartSoon();
 }
-// ---------- dettagli: lettura e scrittura (anche dal servizio guidato) ----------
+// ---------- dettagli: lettura e scrittura ----------
 function getDetails() {
   const measures = {};
   for (const [k, id] of Object.entries(MEASURES)) { const v = $(id).value.trim(); if (v) measures[k] = v; }
@@ -1181,7 +1147,7 @@ ${fitText() ? "- vestibilità: chiudi la descrizione con UNA riga «Vestibilità
 - controlli: cose da verificare prima di pubblicare (possibili macchie o segni visti in foto, marca non leggibile). Lista vuota se nulla.
 - box: per OGNI foto, nell'ordine, il riquadro che contiene l'intero articolo (per le scarpe tutto il paio visibile) come [x0,y0,x1,y1] con valori da 0 a 1 (0,0 in alto a sinistra). Se l'articolo riempie già la foto usa [0,0,1,1].
 
-${store.get("ll_desc_template", "").trim() ? "\nMODELLO DI DESCRIZIONE DEL VENDITORE (da copiare riga per riga nel campo descrizione; sostituisci {marca}, {taglia}, {materiale}, {condizioni}, {misure} con i dati reali; togli le righe di cui non hai il dato, senza inventare):\n" + store.get("ll_desc_template", "").trim() + "\n" : ""}${S.directorAnalysis ? "\nAnalisi del capo fatta dal regista (usala per la descrizione, senza inventare): " + JSON.stringify(S.directorAnalysis) + "\n" : ""}${S.guidedRules ? "\nRegole aggiuntive (servizio guidato):\n" + S.guidedRules + "\n" : ""}`;
+${store.get("ll_desc_template", "").trim() ? "\nMODELLO DI DESCRIZIONE DEL VENDITORE (da copiare riga per riga nel campo descrizione; sostituisci {marca}, {taglia}, {materiale}, {condizioni}, {misure} con i dati reali; togli le righe di cui non hai il dato, senza inventare):\n" + store.get("ll_desc_template", "").trim() + "\n" : ""}${S.directorAnalysis ? "\nAnalisi del capo fatta dal regista (usala per la descrizione, senza inventare): " + JSON.stringify(S.directorAnalysis) + "\n" : ""}`;
 }
 
 function aiImage(it) {
@@ -1232,19 +1198,18 @@ function errMsg(e, offline) {
 function fallbackText() {
   const brand = $("brand").value.trim(), size = $("size").value.trim(), notes = $("notes").value.trim();
   const material = $("material").value.trim(), mis = S.cat !== "Scarpe" ? measuresText() : "";
-  const tipo = S.guidedTipo || { Scarpe: "Scarpe", Abbigliamento: "Capo", Capispalla: "Giacca" }[S.cat];
+  const tipo = { Scarpe: "Scarpe", Abbigliamento: "Capo", Capispalla: "Giacca" }[S.cat];
   const cond = $("cond").value;
   const tpl = store.get(DESC_KEY, "").trim();
   return {
     titolo: [tipo, brand, size && ("taglia " + size)].filter(Boolean).join(" "),
-    descrizione: tpl ? [fillTemplate(tpl, currentFill()), ...(notes ? ["", notes] : []), ...(S.guidedNote ? ["", S.guidedNote] : [])].join("\n") : [
+    descrizione: tpl ? [fillTemplate(tpl, currentFill()), ...(notes ? ["", notes] : [])].join("\n") : [
       `${tipo}${brand ? " " + brand : ""} in ${cond.toLowerCase()}.`,
       ...(notes ? [notes] : []),
       ...(size ? [`Taglia: ${size}`] : []),
       ...(material ? [`Materiale: ${material}`] : []),
       ...(mis ? [`Misure: ${mis}`] : []),
       `Condizioni: ${cond.toLowerCase()}`,
-      ...(S.guidedNote ? ["", S.guidedNote] : []),
       "",
       "Spedisco con cura. Per qualsiasi domanda scrivimi pure!"
     ].join("\n"),
@@ -1372,7 +1337,7 @@ section("costi per articolo", () => {
 });
 function saveHistory(t, id) {
   if (!stock) return id || null;
-  return stock.upsert({ id: id || undefined, archId: articleKey(), cat: S.cat, tipo: S.guidedTipo || undefined, photosOnly: false,
+  return stock.upsert({ id: id || undefined, archId: articleKey(), cat: S.cat, photosOnly: false,
     titolo: t.titolo, descrizione: t.descrizione, hashtag: t.hashtag || [], controlli: t.controlli || [],
     thumb: coverThumb() || undefined, details: getDetails() });
 }
@@ -1511,7 +1476,6 @@ async function finishArticle() {
     await (window.LLKeep ? window.LLKeep.run(waitPhotos()) : waitPhotos());
     const id = await saveStockNow(S.text ? {} : { photosOnly: true });
     clearTimeout(archTimer); await archiveNow();
-    if (guided && guided.active) { try { await guided.cancel(); } catch (_) {} }
     clearArticle();
     S.finishAfter = false;
     if (stock) stock.render();
@@ -1573,7 +1537,6 @@ section("regista", () => {
   });
   flow = window.createDirectorFlow({ director, confirm: () => confirmCover, check: () => directorCheck, toast: msg => appToast(msg) });
 });
-let flowChain = Promise.resolve();
 function appToast(msg) {
   let t = document.getElementById("gToast");
   if (!t) { t = document.createElement("div"); t.id = "gToast"; t.setAttribute("role", "status"); document.body.append(t); }
@@ -1611,20 +1574,6 @@ function applyAnalysis(an) {
   S.directorAnalysis = an;
   if (!$("material").value.trim() && an.materiale) $("material").value = an.materiale;
 }
-// un lavoro del regista alla volta (anche dal servizio guidato)
-function directorRun(job) {
-  const p = flowChain.then(async () => {
-    if (!flow) throw new Error("Il regista non è disponibile su questo telefono.");
-    if (!apiKey) throw new Error("Per il regista serve la chiave Claude: aggiungila in Impostazioni.");
-    if (!openaiKey) throw new Error("Per il fotografo serve la chiave OpenAI: aggiungila in Impostazioni.");
-    const reference = job.useRef ? await window.LLStyleRef.get(job.style || coverStyle()) : null;
-    const r = await flow.run({ original: job.original, reference, lavoro: lavoroOf(job), info: knownInfo(), title: job.title });
-    if (r && r.brief) applyAnalysis(r.brief.analisi);
-    return r;
-  });
-  flowChain = p.catch(() => {});
-  return p;
-}
 const record = r => ({ brief: r.brief, report: r.report, prompt: r.prompt, shots: r.shots, costs: r.costs });
 const costLine = c => `Claude ${(c.claude || 0).toLocaleString("it-IT", { maximumFractionDigits: 3 })} $ + OpenAI ${(c.openai || 0).toLocaleString("it-IT", { maximumFractionDigits: 3 })} $`;
 // ---------- vestibilità: calcolo dalle misure + foto AI su modella ideale (in sottofondo, come la copertina) ----------
@@ -1653,7 +1602,7 @@ async function createFitPhoto() {
   if (!S.archId) S.archId = S.histId || ("a" + Date.now().toString(36));
   const artId = S.archId, A = window.LLArchive;
   const t = S.text || {}, d = getDetails();
-  const titolo = t.titolo || [S.guidedTipo || "Articolo", d.brand, d.size && "taglia " + d.size].filter(Boolean).join(" ");
+  const titolo = t.titolo || ["Articolo", d.brand, d.size && "taglia " + d.size].filter(Boolean).join(" ");
   const original = await originalBlob(src), info = knownInfo();
   const lavoro = "foto vestibilità su modella ideale (NON copertina appesa, NON foto modello). " + f.brief;
   if (A) { A.touch(artId, { titolo, descrizione: t.descrizione || "", hashtag: t.hashtag || [], status: "working", step: "Vestibilità: in coda…" }); A.play(); }
@@ -1753,7 +1702,7 @@ async function createCover(it, useRef) {
   if (!S.archId) S.archId = S.histId || ("a" + Date.now().toString(36));
   const artId = S.archId, A = window.LLArchive;
   const t = S.text || {}, d = getDetails();
-  const titolo = t.titolo || [S.guidedTipo || "Articolo", d.brand, d.size && "taglia " + d.size].filter(Boolean).join(" ");
+  const titolo = t.titolo || ["Articolo", d.brand, d.size && "taglia " + d.size].filter(Boolean).join(" ");
   const info = knownInfo();
   const original = await originalBlob(it);
   const style = coverStyle();            // scelto ora: se poi cambi categoria, questo lavoro resta com'era
@@ -1911,9 +1860,6 @@ section("studio", () => {
   studio.sync();
 });
 
-// ---------- servizio guidato (guided.js) ----------
-let guided = null;
-async function replaceGrid(entries) { return loadGrid(entries); }
 // sostituisce le foto della griglia; stored = foto finali dal Magazzino (già sistemate: nessuna nuova correzione)
 async function loadGrid(entries) {
   S.items.forEach(it => { it.ver++; it.el.remove(); });
@@ -1923,7 +1869,7 @@ async function loadGrid(entries) {
   const jobs = entries.slice(0, MAX).map((e, i) => {
     const file = new File([e.blob], `${String(i + 1).padStart(2, "0")}-${e.name || "foto.jpg"}`, { type: e.blob.type || "image/jpeg" });
     const it = newItem(file, {
-      step: e.step || null, lockCrop: true,           // ordine e ritaglio decisi dal servizio guidato
+      step: e.step || null, lockCrop: true,           // ordine e ritaglio già decisi (Magazzino, bozza)
       noEnhance: !!(e.ai || e.stored), aiNative: !!(e.ai || e.stored), box: e.ai || e.stored ? null : (e.box || null),
       ...(e.rawBlob ? { rawFile: new File([e.rawBlob], "originale.jpg", { type: e.rawBlob.type || "image/jpeg" }) } : {}),
       origFile: e.origBlob ? new File([e.origBlob], "originale.jpg", { type: e.origBlob.type || "image/jpeg" }) : null
@@ -1937,13 +1883,6 @@ async function loadGrid(entries) {
   await Promise.all(jobs);
   await Promise.all(S.items.map(i => i.outPromise).filter(Boolean));
 }
-async function writeListing(rules, honestNote) {
-  S.guidedRules = rules; S.guidedNote = honestNote || ""; S.guidedTipo = "Cappotto";
-  try { await $("go").onclick(); }
-  finally { S.guidedRules = null; S.guidedNote = ""; S.guidedTipo = null; }
-  const st = $("status");
-  return { note: st.classList.contains("err") ? st.textContent : "" };
-}
 window.LLCopy = t => copyPlain(t);
 async function copyPlain(text) {
   try { await navigator.clipboard.writeText(text); return true; }
@@ -1953,41 +1892,6 @@ async function copyPlain(text) {
     ta.remove(); return ok;
   }
 }
-section("servizio guidato", () => {
-  guided = window.createGuided({
-    plugin, haptic,
-    keys: () => ({ claude: !!apiKey, openai: !!openaiKey }),
-    claude: (images, prompt, max, tool, validate) => callClaudeB64(images, prompt, max, tool, validate),
-    S: () => window.LLClaude.S,
-    // regista + fotografo per copertina, fronte e retro: { choice, blob, record }
-    async directorRun(o) {
-      const r = await directorAuto({ original: await window.AIImages.fullQuality(o.raw, 0), kind: o.kind, useRef: o.useRef });
-      if (r && r.brief) applyAnalysis(r.brief.analisi);
-      return { choice: r && r.choice, blob: r && r.blob, record: r && r.choice === "ai" ? record(r) : null, costs: r && r.costs };
-    },
-    styleRef: () => window.LLStyleRef.get(coverStyle()),
-    replaceGrid,
-    getDetails, setDetails,
-    setCategory,
-    writeListing: (rules) => writeListing(rules, /Copertina con sfondo ritoccato/.test(rules) ? "Copertina con sfondo ritoccato, le altre foto mostrano il capo reale." : ""),
-    textNow: () => S.text,
-    copyText: () => S.text ? copyPlain(fullText(S.text)) : Promise.resolve(false),
-    copyBlock: measureBlock,
-    readMeasure, proposeMeasure, typedMeasure, dropMeasureProposal, decorateMeasures,
-    coverStyle: () => coverStyle(),
-    async saveAll() { await $("saveAll").onclick(); return $("status").textContent; },
-    async shareAll() { await $("shareAll").onclick(); return $("status").textContent; },
-    gridCount: () => S.items.length,
-    showTab,
-    photosOnly: () => mode() === "photos",
-    // «solo foto»: l'articolo va in Magazzino con le foto, senza testo
-    async savePhotosOnly(o) { return saveStockNow({ photosOnly: true, tipo: o && o.tipo, id: S.histId || (o && o.stockId) || undefined }); },
-    onChange: () => renderPlan(),
-    onClose: () => renderPlan()
-  });
-  renderPlan();
-});
-
 // ---------- articolo aperto in Carica: si salva da solo e torna alla riapertura dell'app ----------
 // Foto (versione finale + originale senza GPS) in IndexedDB "listlab-draft/files" (chiavi "<uid>:out|raw"),
 // dati e testo in localStorage "ll_draft". Si svuota con «Nuovo articolo» / «Salva articolo».
@@ -2008,13 +1912,22 @@ const draftDB = (() => {
   };
 })();
 function draftMeta() { try { return JSON.parse(store.get(DRAFT_KEY, "null")); } catch (_) { return null; } }
-function draftSoon() { if (draftRestoring) return; clearTimeout(draftTimer); draftTimer = setTimeout(saveDraft, 1500); }
+// i DATI (campi, misure, testo) si salvano subito, anche senza foto; le FOTO poco dopo (saveDraft)
+function draftSoon() { if (draftRestoring) return; saveDraftFields(); clearTimeout(draftTimer); draftTimer = setTimeout(saveDraft, 1500); }
+function draftFields() { return { at: Date.now(), fields: getDetails(), cat: S.cat, text: S.text, histId: S.histId, archId: S.archId, cut: S.cut, fitPhoto: S.fitPhoto }; }
+function saveDraftFields() {
+  try {
+    const d = Object.assign({ items: [] }, draftMeta() || {}, draftFields());
+    const empty = !d.items.length && !d.text && !d.histId && !Object.values(d.fields.measures || {}).length && !["brand", "size", "material", "notes"].some(k => d.fields[k]);
+    if (empty) { if (draftMeta()) store.set(DRAFT_KEY, ""); return; }
+    store.set(DRAFT_KEY, JSON.stringify(d));
+  } catch (_) {}
+}
 function clearDraft() { clearTimeout(draftTimer); store.set(DRAFT_KEY, ""); try { localStorage.removeItem(DRAFT_KEY); } catch (_) {} draftDB.clear(); }
 async function saveDraft() {
   if (draftRestoring) return;
   if (draftSaving) { draftSoon(); return; }
   const items = S.items.filter(i => !i.el.classList.contains("failed") && !i.sizeChart);
-  if (!items.length) { if (draftMeta()) clearDraft(); return; }
   if (items.some(i => i.el.classList.contains("working") || !i.outPromise)) { draftSoon(); return; }
   draftSaving = true;
   try {
@@ -2028,40 +1941,66 @@ async function saveDraft() {
     }
     const prev = draftMeta();
     ((prev && prev.items) || []).forEach(x => { if (!meta.some(m => m.uid === x.uid)) { draftDB.del(x.uid + ":out"); draftDB.del(x.uid + ":raw"); } });
-    store.set(DRAFT_KEY, JSON.stringify({ at: Date.now(), items: meta, fields: getDetails(), cat: S.cat, text: S.text, histId: S.histId, archId: S.archId, cut: S.cut, fitPhoto: S.fitPhoto }));
+    store.set(DRAFT_KEY, JSON.stringify(Object.assign(draftFields(), { items: meta })));
+    saveDraftFields();
   } catch (_) { /* spazio finito o IndexedDB assente: si riprova alla prossima modifica */ }
   finally { draftSaving = false; }
 }
 async function restoreDraft() {
   const d = draftMeta();
-  if (!d || !Array.isArray(d.items) || !d.items.length || S.items.length) return false;
   draftRestoring = true;
   try {
+    if (!d || S.items.length) return false;
     const entries = [];
-    for (const m of d.items) {
+    for (const m of (d.items || [])) {
       const out = await draftDB.get(m.uid + ":out"); if (!out) continue;
       const raw = m.raw ? await draftDB.get(m.uid + ":raw") : null;
       entries.push({ blob: out, name: "foto.jpg", stored: true, ai: m.ai, step: m.step, director: m.director, rawBlob: raw || null, origBlob: m.orig && raw ? raw : null, _m: m });
     }
-    if (!entries.length) return false;
     if (d.cat) setCategory(d.cat);
-    await loadGrid(entries);
+    if (entries.length) await loadGrid(entries);
     S.items.forEach((it, i) => { const m = entries[i] && entries[i]._m; if (!m) return; it.uid = m.uid; it.draftRaw = !!m.raw; (m.edits || []).forEach(x => it.edits.add(x)); paintEdits(it); });
     if (d.fields) setDetails(d.fields, d.fields._auto || []);
     S.histId = d.histId || null; S.archId = d.archId || null; S.cut = d.cut || null; S.fitPhoto = d.fitPhoto || 0; showCut();
     if (d.text && d.text.titolo) { S.text = d.text; $("resText").hidden = false; renderText(S.text, S.histId); $("go").textContent = "Riscrivi l'annuncio"; }
     $("reset").hidden = false;
     refresh();
-    setStatus(`Ho ripreso l'articolo che avevi aperto: ${entries.length} foto.`);
+    setStatus(entries.length ? `Ho ripreso l'articolo che avevi aperto: ${entries.length} foto.` : "Ho ripreso i dati dell'articolo che avevi aperto.");
     sizeChartSoon();
     return true;
   } catch (e) { console.error(e); return false; }
   finally { draftRestoring = false; draftSoon(); }
 }
+async function migrateOldGuided() {
+  let G = null; try { G = JSON.parse(localStorage.getItem("ll_guided_v1") || "null"); } catch (_) {}
+  if (!G) return;
+  try {
+    if (!S.items.length && Array.isArray(G.shots) && window.indexedDB) {
+      const db = await new Promise((res, rej) => { const r = indexedDB.open("listlab", 1); r.onupgradeneeded = () => r.result.createObjectStore("blobs"); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); });
+      const get = k => new Promise(res => { try { const q = db.transaction("blobs").objectStore("blobs").get(k); q.onsuccess = () => res(q.result || null); q.onerror = () => res(null); } catch (_) { res(null); } });
+      const entries = [];
+      for (const sh of G.shots.filter(x => x.status === "ok" && x.kind !== "measure")) {
+        const ai = sh.choice === "ai" ? await get(sh.uid + ":ai") : null, raw = await get(sh.uid + ":raw"), orig = await get(sh.uid + ":orig");
+        const blob = ai || raw || orig; if (!blob) continue;
+        entries.push(ai ? { blob: ai, name: "foto.jpg", ai: true, rawBlob: raw || orig, origBlob: orig || raw } : { blob, name: "foto.jpg", rawBlob: raw || null });
+      }
+      db.close();
+      if (entries.length) {
+        await loadGrid(entries);
+        if (G.fields) setDetails(G.fields, G.fields._auto || []);
+        $("reset").hidden = false; refresh();
+        setStatus(`Il servizio guidato non c'è più: ho spostato qui le ${entries.length} foto dell'articolo che avevi iniziato.`);
+      }
+    }
+  } catch (e) { console.error(e); }
+  finally { try { localStorage.removeItem("ll_guided_v1"); indexedDB.deleteDatabase("listlab"); } catch (_) {} }
+}
 section("bozza", () => {
   $("tab-home").addEventListener("input", draftSoon);
   $("tab-home").addEventListener("change", draftSoon);
-  restoreDraft();          // l'app era stata chiusa con un articolo aperto: torna com'era
+  // l'app era stata chiusa con un articolo aperto: torna com'era; poi, una volta sola, le foto di un
+  // vecchio servizio guidato rimasto a metà passano in Carica (il servizio guidato non c'è più)
+  restoreDraft().then(migrateOldGuided, migrateOldGuided);
 });
 
 // ---------- spazio persistente e backup «Esporta / Importa» ----------
@@ -2121,12 +2060,10 @@ section("splash", () => {
   const SplashScreen = plugin("SplashScreen");
   if (SplashScreen) { try { Promise.resolve(SplashScreen.hide({ fadeOutDuration: 120 })).catch(() => {}); } catch (_) {} }
   const el = $("splash");
-  if (!el) { if (guided) guided.init(); return; }
+  if (!el) return;
   const wait = Math.max(0, 750 - performance.now());
   setTimeout(() => {
     el.classList.add("out"); setTimeout(() => el.remove(), 320);
-    // se l'app era stata chiusa a metà di un servizio guidato, riprende da lì
-    try { if (guided) guided.init(); } catch (e) { console.error(e); }
   }, wait);
 });
 })();
