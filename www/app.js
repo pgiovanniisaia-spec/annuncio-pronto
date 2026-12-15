@@ -417,7 +417,7 @@ async function captureMshot(role, fromGallery) {
   const shot = fromGallery ? await mcam.pickFile(false) : await mcam.openLevel({ title: m.title, hint: "Capo in piano, metro teso, telefono parallelo (bolla verde)" });
   if (!shot || !shot.blob) return;
   let raw;
-  try { raw = await window.LLImg.toJpeg(shot.blob, 4096, 0.95); }              // senza GPS, anche da HEIC
+  try { raw = await window.LLImg.cleanJpeg(shot.blob).catch(() => null) || await window.LLImg.toJpeg(shot.blob, 4096, 0.95); }   // senza GPS, anche da HEIC
   catch (e) { window.LLError && window.LLError.show({ detail: (e && e.message) || String(e), title: e && e.userTitle, text: e && e.userText }); return; }
   if (mthumbs.has(role)) URL.revokeObjectURL(mthumbs.get(role));
   mthumbs.set(role, URL.createObjectURL(raw));
@@ -605,7 +605,8 @@ function startItem(it) {
 async function cleanIncoming(it) {
   if (!it.incoming || !window.LLImg) return;
   it.incoming = false;
-  const j = await window.LLImg.toJpeg(it.file, 4096, 0.95);
+  // JPEG: pulizia senza ricomprimere (veloce, identica al pixel); HEIC e altri formati: conversione
+  const j = await window.LLImg.cleanJpeg(it.file).catch(() => null) || await window.LLImg.toJpeg(it.file, 4096, 0.95);
   const name = String(it.file.name || "foto").replace(/\.[^.]*$/, "") + ".jpg";
   it.file = it.rawFile = new File([j], name, { type: "image/jpeg" });
 }
@@ -1530,12 +1531,29 @@ function originalBlob(it) {
 // L'app non scrive prompt: orchestra i due ruoli (director.js / director-ui.js) e passa i dati.
 // creati dentro section(): un errore qui non deve mai fermare il resto dell'app
 let director = null, flow = null;
+// script caricati solo quando servono (avvio più leggero)
+const scriptLoads = {};
+function loadScript(src, ready) {
+  if (ready && ready()) return Promise.resolve();
+  return scriptLoads[src] || (scriptLoads[src] = new Promise((res, rej) => {
+    const sc = document.createElement("script"); sc.src = src;
+    sc.onload = () => res(); sc.onerror = () => { delete scriptLoads[src]; rej(new Error(src + " non caricato")); };
+    document.head.append(sc);
+  }));
+}
+async function getFlow() {
+  if (flow) return flow;
+  await loadScript("director-ui.js", () => !!window.createDirectorFlow);
+  flow = flow || window.createDirectorFlow({ director, confirm: () => confirmCover, check: () => directorCheck, toast: msg => appToast(msg) });
+  return flow;
+}
 section("regista", () => {
   director = window.createDirector({
     claudeKey: () => apiKey, directorModel: () => directorModel,
     openaiKey: () => openaiKey, imgModel: () => imgModel, imgQuality: () => imgQuality, imgSize
   });
-  flow = window.createDirectorFlow({ director, confirm: () => confirmCover, check: () => directorCheck, toast: msg => appToast(msg) });
+  // la finestra del regista (director-ui.js) serve solo per «Controllo regista» nel visualizzatore:
+  // si carica la prima volta che serve (getFlow)
 });
 function appToast(msg) {
   let t = document.getElementById("gToast");
@@ -1815,7 +1833,7 @@ section("visualizzatore", () => {
     chatgpt: it => shareToChatGPT(it),
     importResult: it => importResult(it),
     hasReport: it => !!it.director,
-    report: it => flow.showReport(it.director, async () => { await keepOriginal(it); it.director = null; if (viewer) viewer.refreshItem(it); })
+    report: async it => (await getFlow()).showReport(it.director, async () => { await keepOriginal(it); it.director = null; if (viewer) viewer.refreshItem(it); })
   });
 });
 
@@ -2023,12 +2041,18 @@ section("spazio persistente", () => {
   // chiede al telefono di non cancellare IndexedDB (foto) quando lo spazio scarseggia
   if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
 });
+// backup.js si carica solo quando si tocca Esporta / Importa
+async function getBackup(st) {
+  if (backup) return backup;
+  await loadScript("backup.js", () => !!window.createBackup);
+  backup = backup || window.createBackup({ loadJSZip, downloadBlob, Filesystem, Share, native, stock, appName: APP_NAME, status: st });
+  return backup;
+}
 section("backup", () => {
   const st = (t, err) => { const s = $("backupStatus"); s.textContent = t; s.classList.toggle("err", !!err); };
-  backup = window.createBackup({ loadJSZip, downloadBlob, Filesystem, Share, native, stock, appName: APP_NAME, status: st });
   $("exportAll").onclick = async () => {
     busy("exportAll", true); busy("importAll", true);
-    try { st(await backup.exportAll()); if (stock) stock.render(); showStorage(); }
+    try { st(await (await getBackup(st)).exportAll()); if (stock) stock.render(); showStorage(); }
     catch (e) {
       if (isCancel(e)) st("Esportazione annullata: il file non è stato salvato.");
       else { st("Backup non riuscito.", true); window.LLError && window.LLError.show({ title: "Backup non riuscito", text: "Libera un po' di spazio e riprova. Se succede ancora, manda i dettagli a chi ti aiuta.", detail: (e && e.message) || String(e) }); }
@@ -2041,7 +2065,7 @@ section("backup", () => {
       const f = inp.files && inp.files[0]; inp.remove(); if (!f) return;
       busy("exportAll", true); busy("importAll", true);
       try {
-        const t = await backup.importFile(f);
+        const t = await (await getBackup(st)).importFile(f);
         if (t) { st(t + " Riavvio l'app…"); setTimeout(() => location.reload(), 2200); }
         else st("");
       } catch (e) {

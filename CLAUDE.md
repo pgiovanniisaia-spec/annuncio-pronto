@@ -126,7 +126,7 @@ Il workflow mette in `~/.android/debug.keystore` il secret `DEBUG_KEYSTORE_BASE6
 - Immagini a Claude: circa 1500 px (`aiImage`, regista, inquadratura, etichette); per le misure il ritaglio del metro a buona risoluzione.
 
 ## Gestione foto: originali, bozza, backup, costi
-- Foto in entrata (Carica `cleanIncoming`, Misure dalle foto): `LLImg.toJpeg` → JPEG dritto (EXIF orientamento applicato), lato max 4096, qualità 0,95, SENZA EXIF/GPS; HEIC/HEIF aperte con `vendor/heic2any.min.js` (MIT, include libheif LGPL; caricato solo quando la foto non si apre). È l'ORIGINALE (`rawFile`), mai sovrascritto: le versioni sistemate e AI sono collegate.
+- Foto in entrata (Carica `cleanIncoming`, Misure dalle foto): JPEG → `LLImg.cleanJpeg` (SENZA ricomprimere: toglie APP1 Exif/XMP, APP13 IPTC e commenti, rimette solo l'orientamento in un APP1 minimo; pixel identici, ~1 ms); altri formati/HEIC → `LLImg.toJpeg` → JPEG dritto (EXIF orientamento applicato), lato max 4096, qualità 0,95, SENZA EXIF/GPS; HEIC/HEIF aperte con `vendor/heic2any.min.js` (MIT, include libheif LGPL; caricato solo quando la foto non si apre). È l'ORIGINALE (`rawFile`), mai sovrascritto: le versioni sistemate e AI sono collegate.
 - Magazzino: `stock.savePhotos(id, finali, originali)` salva anche l'originale collegato (`<id>:o<n>`) per le foto sistemate o AI (`orderedVersions`); «Riapri» le ripristina (Originale e AI dall'originale).
 - Bozza dell'articolo aperto in Carica (`saveDraft`/`restoreDraft`, IndexedDB `listlab-draft/files` + `localStorage` `ll_draft`): foto finali + originali, dati, testo; si salva da sola (`draftSoon` da `refresh()` e dagli input) e torna alla riapertura; `clearDraft` con Nuovo/Salva articolo. Le variabili della bozza sono dichiarate IN CIMA ad app.js (le usa `refresh()` all'avvio).
 - `navigator.storage.persist()` all'avvio; Impostazioni → «Backup e spazio» mostra spazio usato e se è protetto.
@@ -138,3 +138,8 @@ Il workflow mette in `~/.android/debug.keystore` il secret `DEBUG_KEYSTORE_BASE6
 - Richiesta dell'utente: «rimuovi il servizio guidato». Tolti `guided.js`, `quality.js`, la scaletta (Carica e Foto), i preset per categoria e il codice collegato in app.js (`directorRun`, `writeListing`, `replaceGrid`, regole/nota del guidato). Le misure dalle foto sono rimaste, in Carica.
 - `migrateOldGuided` (all'avvio, una volta): se c'era un servizio guidato a metà (`ll_guided_v1` + IndexedDB `listlab`), le sue foto (AI comprese) e i dati passano in Carica, poi i vecchi dati vengono cancellati.
 - Bozza: i DATI si salvano subito (`saveDraftFields`, anche senza foto), le FOTO dopo 1,5 s (`saveDraft`). `draftRestoring` parte vero: finché `restoreDraft` non ha finito, `refresh()` all'avvio non sovrascrive la bozza.
+
+## Ottimizzazioni (dic. 2026)
+- Foto in entrata: niente più doppia decodifica: i JPEG si puliscono senza ricomprimere (`cleanJpeg`), poi una sola decodifica ridotta per la griglia. Misurato: 6 foto da 12 MP con CPU 4× più lenta da 7,3 s a 2,8 s.
+- Script caricati solo quando servono con `loadScript` in app.js: `director-ui.js` (`getFlow()`, solo per «Controllo regista» nel visualizzatore), `backup.js` (`getBackup()`, Esporta/Importa), già prima `vendor/jszip.min.js` e `vendor/heic2any.min.js`. JS caricato all'avvio da 342 KB (21 file) a 248 KB (17 file); CSS da 51 a 41 KB.
+- Foto modello salvate: il controllo «si apre?» le decodifica in miniatura (`canOpen` con `resizeWidth: 32`).

@@ -197,6 +197,44 @@
     var out = new Uint8Array(n), o = 0; parts.forEach(function (p) { out.set(p, o); o += p.length; });
     return out;
   }
+  /** Orientamento EXIF (1–8) letto da un blocco APP1 "Exif", oppure 1. */
+  function exifOrientation(u, start, len) {
+    try {
+      var o = start + 4;                                   // dopo marker+lunghezza
+      if (String.fromCharCode(u[o], u[o + 1], u[o + 2], u[o + 3]) !== "Exif") return 1;
+      var t = o + 6, le = u[t] === 0x49;                   // "II" = little endian
+      var r16 = function (i) { return le ? u[i] | (u[i + 1] << 8) : (u[i] << 8) | u[i + 1]; };
+      var r32 = function (i) { return le ? (u[i] | (u[i + 1] << 8) | (u[i + 2] << 16) | (u[i + 3] << 24)) >>> 0 : ((u[i] << 24) | (u[i + 1] << 16) | (u[i + 2] << 8) | u[i + 3]) >>> 0; };
+      var ifd = t + r32(t + 4), n = r16(ifd);
+      for (var k = 0; k < n; k++) { var e = ifd + 2 + k * 12; if (r16(e) === 0x0112) { var v = r16(e + 8); return v >= 1 && v <= 8 ? v : 1; } }
+    } catch (_) {}
+    return 1;
+  }
+  /**
+   * JPEG pulito SENZA ricomprimere (veloce, identico al pixel): toglie EXIF/XMP (APP1), IPTC (APP13)
+   * e commenti, cioè anche la posizione GPS; rimette solo l'orientamento in un blocco EXIF minimo,
+   * così la foto resta dritta. Restituisce null se non è un JPEG.
+   */
+  async function cleanJpeg(blob) {
+    var u = new Uint8Array(await blob.arrayBuffer());
+    if (u[0] !== 0xFF || u[1] !== 0xD8) return null;
+    var parts = [], i = 2, orient = 1;
+    while (i + 4 <= u.length && u[i] === 0xFF) {
+      var m = u[i + 1];
+      if (m === 0xDA) break;
+      var len = (u[i + 2] << 8) | u[i + 3];
+      if (m === 0xE1) { var o = exifOrientation(u, i, len); if (o !== 1) orient = o; }
+      else if (m !== 0xED && m !== 0xFE) parts.push(u.subarray(i, i + 2 + len));   // via APP13 (IPTC) e commenti
+      i += 2 + len;
+    }
+    if (i + 4 > u.length) return null;
+    var head = [new Uint8Array([0xFF, 0xD8])];
+    if (orient !== 1) head.push(new Uint8Array([0xFF, 0xE1, 0x00, 0x22, 0x45, 0x78, 0x69, 0x66, 0x00, 0x00,       // APP1 "Exif\0\0"
+      0x4D, 0x4D, 0x00, 0x2A, 0x00, 0x00, 0x00, 0x08,                                                          // TIFF big endian, IFD a 8
+      0x00, 0x01, 0x01, 0x12, 0x00, 0x03, 0x00, 0x00, 0x00, 0x01, 0x00, orient, 0x00, 0x00,                     // 1 voce: Orientation
+      0x00, 0x00, 0x00, 0x00]));                                                                                // nessun altro IFD
+    return new Blob(head.concat(parts, [u.subarray(i)]), { type: "image/jpeg" });
+  }
   /** true se nel JPEG c'è un blocco Exif con la posizione GPS (per i controlli). */
   function hasGps(bytes) {
     var u = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes), i = 2;
@@ -210,7 +248,8 @@
   }
   /** true se il blob si apre (per controllare le foto salvate). */
   async function canOpen(blob) {
-    try { var b = await decode(blob); if (b && b.close) b.close(); return true; } catch (_) { return false; }
+    // in miniatura: basta sapere che si apre, senza decodificare tutta la foto
+    try { var b = await decode(blob, { resizeWidth: 32, resizeQuality: "low" }); if (b && b.close) b.close(); return true; } catch (_) { return false; }
   }
   // scelta di UNA foto dalla galleria: sul telefono passa dal plugin Camera, che restituisce sempre
   // un JPEG (Android converte anche HEIC); nel browser, selettore di file.
@@ -239,5 +278,5 @@
     }
     return pickFile();
   }
-  window.LLImg = { decode: decode, canOpen: canOpen, pick: pick, badImage: badImage, toJpeg: toJpeg, stripJpegMeta: stripJpegMeta, hasGps: hasGps, isHeic: isHeic };
+  window.LLImg = { decode: decode, canOpen: canOpen, pick: pick, badImage: badImage, toJpeg: toJpeg, stripJpegMeta: stripJpegMeta, hasGps: hasGps, isHeic: isHeic, cleanJpeg: cleanJpeg };
 })();
