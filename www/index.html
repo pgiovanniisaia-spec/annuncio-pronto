@@ -172,9 +172,11 @@
         <label><span>Manica</span><input type="number" inputmode="decimal" enterkeyhint="next" id="mSleeve" min="0" max="300" placeholder="cm"></label>
         <label><span>Fondo (larghezza orlo)</span><input type="number" inputmode="decimal" enterkeyhint="done" id="mHem" min="0" max="300" placeholder="cm"></label>
       </div>
+      <button type="button" class="btn small" id="copyMeasures">Copia misure (campo «Dimensioni» di Vestiaire)</button>
       <div class="mshots" id="mshots">
-        <div class="mshots-head"><strong>📏 Misure dalle foto</strong>
-          <span class="hint">Stendi il capo, metti il metro teso sulla misura come nel disegno e scatta dall'alto con la bolla verde. Leggo il metro e ti propongo la misura: la confermi tu.</span></div>
+        <div class="mshots-head"><strong>📏 Misure dalle prime 5 foto</strong>
+          <label class="toggle"><input type="checkbox" id="mFirst" checked> Le prime 5 foto sono le misure col metro</label>
+          <span class="hint" id="mshotsHint">Carica le foto in quest'ordine: 1 lunghezza totale, 2 larghezza fondo, 3 ascella-ascella, 4 larghezza spalle, 5 lunghezza manica. Dalla 6 in poi fronte (la copertina), retro, dettagli, etichette. Leggo il metro e ti propongo la misura: la confermi tu. Se sposti le foto, conta il nuovo ordine.</span></div>
         <div id="mshotList"></div>
       </div>
       <label class="toggle"><input type="checkbox" id="sizeChartOn" checked> Aggiungi la scheda misure alle foto (ultima foto)</label>
@@ -485,7 +487,6 @@
 <script src="director.js"></script>
 <script src="presets.js"></script>
 <script src="stock.js"></script>
-<script src="guided-camera.js"></script>
 <script src="viewer.js"></script>
 <script src="studio.js"></script>
 <script src="archive.js"></script>

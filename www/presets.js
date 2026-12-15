@@ -1,5 +1,5 @@
-// Misure lette dalle foto (Carica → Dettagli): una foto per misura, ognuna col suo RUOLO
-// (= chiave di MEASURES in app.js), in quest'ordine. Claude legge il metro e propone il valore;
+// Misure lette dalle foto: le prime 5 foto della griglia, ognuna col suo RUOLO
+// (= chiave di MEASURES in app.js), in quest'ordine (foto 1 lunghezza … foto 5 manica). Claude legge il metro e propone il valore;
 // l'utente lo conferma. Qui: testi, consigli, intervallo plausibile e disegno di dove va il metro.
 (function () {
   "use strict";
@@ -14,8 +14,6 @@
     shoulders: S(`<g transform="translate(0 -4)" opacity=".55">${COAT_FLAT}</g><path d="M46 21h28" stroke-width="4" stroke-dasharray="5 3"/><path d="M46 17v8M74 17v8"/>`),
     sleeve: S(`<g transform="translate(0 -4)" opacity=".55">${COAT_FLAT}</g><path d="M73 21l22 30" stroke-width="4" stroke-dasharray="5 3"/><path d="M70 24l6-5M92 54l6-5"/>`),
   };
-  // sagoma della fotocamera con la bolla (guided-camera.js): riquadro semplice
-  const SHAPES = { detail: `<rect x="14" y="40" width="72" height="70" rx="6"/>` };
 
   const SHOTS = [
     { role: "length", title: "Lunghezza totale", range: [40, 200],
@@ -29,7 +27,7 @@
     { role: "sleeve", title: "Lunghezza manica", range: [25, 100],
       tips: ["Metro dalla cucitura della spalla fino al fondo del polsino, lungo la manica distesa."] }
   ];
-  const TIPS = ["Capo steso in piano.", "Metro teso, con i numeri ben visibili.", "Telefono parallelo al piano (bolla verde), dall'alto."];
+  const TIPS = ["Capo steso in piano.", "Metro teso, con i numeri ben visibili.", "Telefono parallelo al piano, dall'alto."];
 
-  window.LL_MEASURES = { SHOTS, TIPS, ILL, SHAPES };
+  window.LL_MEASURES = { SHOTS, TIPS, ILL };
 })();

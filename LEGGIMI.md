@@ -28,7 +28,7 @@ Costo indicativo: con "Veloce", meno di un centesimo per annuncio. Con "Più acc
 ## Le quattro schede
 La barra in basso ha quattro schede. Le **Impostazioni** sono dietro l'ingranaggio ⚙️ in alto a destra.
 1. **Carica** (gruccia) — il punto di partenza di ogni articolo: scegli **Foto + descrizione** oppure **Solo foto**,
-   aggiungi le foto (galleria o fotocamera) e compila i dettagli, con le **Misure dalle foto**.
+   aggiungi le foto (galleria o fotocamera; le prime 5 sono le misure col metro) e compila i dettagli.
 2. **Foto** — il tipo di copertina (Appeso / In piano / Indossato), la Copertina con AI, la vestibilità e i ritocchi.
 3. **Descrizione** — il tuo modello di descrizione. Tocca **Usa l'esempio** e modificalo; le parole tra graffe
    ({marca}, {taglia}, {materiale}, {condizioni}, {misure}) vengono sostituite con i dati veri.
@@ -45,8 +45,8 @@ In **Impostazioni → Credito e consumi** vedi quanto hai speso in AI oggi, ques
 - Dopo ogni esportazione, gli articoli **venduti da più di 30 giorni** tengono solo anteprima e dati: le foto grandi restano nel file di backup.
 - In **Magazzino** vedi quanto è costato ogni articolo in AI (Claude + OpenAI).
 
-## Misure dalle foto
-In **Carica → Dettagli** c'è **Misure dalle foto**: 5 scatti (lunghezza totale, larghezza del fondo, ascella-ascella, spalle, manica). Stendi il capo, metti il metro teso sulla misura come nel disegno e scatta dall'alto con la bolla verde. Claude legge il metro e ti propone la misura in **Carica → Dettagli**: «Letta» oppure «Stimata ±X cm» (se il metro non arrivava fino in fondo). Tocca **✓** se è giusta o scrivi il valore corretto. Finché non confermi, la misura non va nell'annuncio e l'annuncio non si copia.
+## Misure dalle foto (le prime 5 foto)
+Carica le foto sempre in quest'ordine: **foto 1** lunghezza totale, **2** larghezza del fondo, **3** ascella-ascella, **4** larghezza spalle, **5** lunghezza manica, tutte col metro sul capo steso. Dalla **foto 6** in poi: fronte (è la **copertina**, anche per la copertina AI), retro, dettagli, etichette. Claude legge il metro di ogni foto in base alla posizione (se sposti le foto conta il nuovo ordine) e ti propone la misura in **Carica → Dettagli**: «Letta» oppure «Stimata ±X cm» (se il metro non arrivava fino in fondo). Se una foto non mostra un metro o sembra un'altra misura te lo dice e non scrive niente. Tocca **✓** se è giusta o scrivi il valore corretto. Finché non confermi, la misura non va nell'annuncio e l'annuncio non si copia. «Copia misure» copia le misure confermate, pronte per il campo «Dimensioni» di Vestiaire Collective. Se un articolo non ha le foto misure, togli la spunta «Le prime 5 foto sono le misure col metro».
 
 
 Servono due chiavi, da inserire in **Impostazioni**: quella di **Anthropic** (testo, etichette, controllo dell'inquadratura) e quella di **OpenAI** (copertina e pulizia dello sfondo). Senza la chiave OpenAI puoi usare «Solo sistemazione locale», che è gratuita.
@@ -88,7 +88,7 @@ La barra in basso ha tre schede: **AI**, **Home** e **Impostazioni**. L'app si a
    Le foto modificate tornano in Home con il segno ✦. «Modifica con AI (OpenAI)» arriva nel prossimo aggiornamento.
 3. Scegli la categoria e inserisci marca, taglia e condizioni.
 4. Tocca **Scrivi l'annuncio**. Le prime 5 foto vengono anche ritagliate meglio attorno al capo.
-5. Le foto, sempre nell'ordine della griglia (01-copertina.jpg, 02.jpg…):
+5. Le foto, nell'ordine dell'annuncio (01-copertina.jpg = la foto 6, poi le altre, le 5 foto misure in fondo):
    - **Condividi tutte**: mandale direttamente a Vinted.
    - **Salva nel telefono**: finiscono nella Galleria, in Immagini › ListLab › (titolo dell'annuncio).
    - **Scarica ZIP**: un unico file da mandare dove vuoi.

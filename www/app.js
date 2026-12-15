@@ -14,6 +14,13 @@ const DRAFT_KEY = "ll_draft";
 // draftRestoring parte VERO: finché la bozza non è stata ripresa, refresh() all'avvio non deve sovrascriverla
 let draftTimer = 0, draftRestoring = true, draftSaving = false;
 const MEASURE_NAMES = { shoulders: "spalle", pit: "ascella-ascella", length: "lunghezza", sleeve: "manica", hem: "fondo (larghezza orlo)" };
+// le prime 5 foto della griglia sono le misure col metro, in quest'ordine; la 6ª (il fronte) è la copertina
+const SLOT_ROLES = ["length", "hem", "pit", "shoulders", "sleeve"];
+// lettura delle foto misure: usate da refresh(), che gira già all'avvio (quindi qui in cima)
+let msyncTimer = 0, mreading = 0;
+const mresume = new Set();   // foto la cui lettura era a metà quando l'app è stata chiusa
+const mwait = [];
+const SLOT_SHORT = { length: "Lungh.", hem: "Fondo", pit: "Ascella", shoulders: "Spalle", sleeve: "Manica" };
 const S = { items: [], cat: "Scarpe", tone: "amichevole", fmt: "34", writing: false, text: null, histId: null };
 let nextId = 1;
 let viewer = null, studio = null;   // creati più in basso (viewer.js, studio.js)
@@ -262,9 +269,9 @@ function decorateMeasures(rootEl) {
   const n = pendingMeasures().length, h = $("measureHint");
   if (h) { h.hidden = !n; h.textContent = n ? `${n} ${n === 1 ? "misura letta dalle foto da confermare" : "misure lette dalle foto da confermare"}: tocca ✓ se è giusta, oppure scrivi il valore corretto. Finché non confermi, la misura non va nell'annuncio e l'annuncio non si copia.` : ""; }
 }
-function proposeMeasure(role, r) {
+function proposeMeasure(role, r, uid) {
   if (!MEASURES[role] || !r || r.tipo === "illeggibile") return;
-  S.mprop[role] = { valore: r.valore_cm, tipo: r.tipo, margine: r.margine_cm, nota: r.nota || "", at: Date.now() };
+  S.mprop[role] = { valore: r.valore_cm, tipo: r.tipo, margine: r.margine_cm, nota: r.nota || "", uid: uid || null, at: Date.now() };
   saveMprop(); decorateMeasures(document); refresh();
 }
 function logMeasure(entry) {
@@ -309,17 +316,31 @@ async function readMeasure(o) {
   if (!apiKey) throw new Error("Per leggere il metro serve la chiave Claude: aggiungila in Impostazioni.");
   const name = MEASURE_NAMES[o.role] || o.role, T = window.LLClaude.S;
   const img = await window.LLImg.decode(o.blob), W = img.width, H = img.height;
-  // 1) dove sta il metro
-  const loc = await callClaudeB64([b64Of(canvasFrom(img, 0, 0, W, H, 1500), 0.85)],
-    `Foto per misurare «${name}» (${o.title}) di un capo steso in piano, con un metro a nastro sopra. Trova la zona che serve: il tratto di metro lungo questa misura e i due punti del capo dove la misura inizia e finisce.`, 1200, {
+  // 1) dove sta il metro, e se è davvero la misura di questa posizione
+  const foto = o.pos ? `La foto ${o.pos}` : "La foto";
+  const order = "Ordine delle foto: 1 lunghezza totale, 2 larghezza fondo, 3 ascella-ascella, 4 larghezza spalle, 5 lunghezza manica.";
+  const loc = await callClaudeB64([b64Of(canvasFrom(img, 0, 0, W, H, 1500), 0.85)], [
+    `${o.pos ? "Questa è la foto " + o.pos + " delle 5 foto delle misure. " : ""}Dovrebbe mostrare la misura «${name}» (${o.title}) di un capo steso in piano, con un metro a nastro sopra.`,
+    o.tip ? "Dove va il metro per questa misura: " + o.tip : "",
+    o.pos ? order : "",
+    "Trova la zona che serve: il tratto di metro lungo questa misura e i due punti del capo dove la misura inizia e finisce.",
+    "Se il metro c'è ma è messo su un'altra misura (es. lungo la manica invece che da un'ascella all'altra), misura_giusta = false e in «sembra» scrivi quale misura sembra (in italiano, breve). Non cercare di indovinare il valore."
+  ].filter(Boolean).join("\n"), 1200, {
       name: "consegna_zona_metro", description: "Consegna dove si trova il metro da leggere.",
       input_schema: T.obj({
         trovato: T.bool("true se nella foto c'è un metro a nastro sul capo"),
+        misura_giusta: T.bool("true se il metro è messo sulla misura richiesta"),
+        sembra: T.str("se misura_giusta è false: quale misura sembra (es. «lunghezza manica»); altrimenti vuoto"),
         box: T.arr(T.num(""), "[x0,y0,x1,y1] da 0 a 1 (0,0 in alto a sinistra): metro + punti di inizio e fine della misura"),
         inclinata: T.bool("true se la foto non è scattata dall'alto (prospettiva evidente: il capo appare trapezoidale)")
       })
-    }, x => x.trovato && !(Array.isArray(x.box) && x.box.length === 4) ? 'il campo "box" deve avere 4 numeri' : "", READ_MODEL());
-  if (!loc.trovato) return illegible("Non vedo il metro: stendilo teso sulla misura e rifai la foto.");
+    }, x => x.trovato && x.misura_giusta && !(Array.isArray(x.box) && x.box.length === 4) ? 'il campo "box" deve avere 4 numeri' : "", READ_MODEL());
+  if (!loc.trovato) { if (img.close) img.close(); return illegible(`${foto} non mostra un metro: stendilo teso sulla misura «${o.title.toLowerCase()}» e rifai la foto.`); }
+  if (loc.misura_giusta === false) {
+    if (img.close) img.close();
+    const seems = String(loc.sembra || "").trim();
+    return illegible(`${foto} non sembra la misura ${name}${seems ? " (sembra: " + seems + ")" : ""}. ${o.pos ? "Controlla l'ordine: 1 lunghezza, 2 fondo, 3 ascella-ascella, 4 spalle, 5 manica." : ""}`.trim());
+  }
   const tilted = !!loc.inclinata || (o.sensorTilt != null && o.sensorTilt > 10);
   // 2) ritaglio della zona del metro dalla foto originale (margine 8%), lato lungo max 1568 px
   let [x0, y0, x1, y1] = loc.box.map(Number);
@@ -360,8 +381,8 @@ async function readMeasure(o) {
 function checkMeasure(r, o, tilted) {
   const tipo = String(r.tipo || "").trim().toLowerCase();
   let v = Number(r.valore_cm), m = Math.abs(Number(r.margine_cm)) || 0;
-  if (tipo === "illeggibile" || !(v > 0)) return illegible(r.nota || "Non riesco a leggere il metro: rifai la foto più da vicino, con i numeri ben visibili.");
-  if (tipo === "stimata" && (tilted || r.inclinata)) return illegible("Rifai la foto dall'alto: inclinata non posso stimare la parte che manca.");
+  if (tipo === "illeggibile" || !(v > 0)) return illegible((o.pos ? "Foto " + o.pos + ": " : "") + (r.nota || "Non riesco a leggere il metro: rifai la foto più da vicino, con i numeri ben visibili."));
+  if (tipo === "stimata" && (tilted || r.inclinata)) return illegible(`${o.pos ? "Foto " + o.pos + ": rifai" : "Rifai"} la foto dall'alto: inclinata non posso stimare la parte che manca.`);
   if (tipo === "stimata") {
     const st = r.stima || {}, P = a => Array.isArray(a) && a.length === 2 && a.every(Number.isFinite) && (a[0] || a[1]) ? a : null;
     const a = P(st.tacca1_px), b = P(st.tacca2_px), u = P(st.ultima_px), e = P(st.bordo_px), dist = (p, q) => Math.hypot(p[0] - q[0], p[1] - q[1]);
@@ -371,71 +392,134 @@ function checkMeasure(r, o, tilted) {
       if (Number.isFinite(v2) && v2 > 0 && Math.abs(v2 - v) > m) m = Math.abs(v2 - v);   // il margine copre anche il calcolo dell'app
     }
     m = Math.max(1, m);
-    if (m > 5) return illegible("Manca troppo metro per una stima affidabile: rifai la foto con il metro fino al bordo.");
+    if (m > 3) return illegible(`${o.pos ? "Foto " + o.pos + ": manca" : "Manca"} troppo metro per una stima affidabile: rifai la foto con il metro fino al bordo.`);
   } else m = Math.min(1, Math.max(0.5, m));
-  if (o.range && (v < o.range[0] || v > o.range[1])) return illegible(`Ho letto ${fmtCm(v)} cm, troppo per «${MEASURE_NAMES[o.role]}»: controlla che il metro sia sulla misura giusta e rifai la foto.`);
+  if (o.range && (v < o.range[0] || v > o.range[1])) return illegible(`${o.pos ? "Foto " + o.pos + ": ho" : "Ho"} letto ${fmtCm(v)} cm, troppo per «${MEASURE_NAMES[o.role]}»: controlla che il metro sia sulla misura giusta e rifai la foto.`);
   v = Math.round(v * 2) / 2; m = Math.round(m * 2) / 2;
   return { valore_cm: v, tipo, margine_cm: m, nota: String(r.nota || "").trim() };
 }
 
-// ---------- «Misure dalle foto» (Carica → Dettagli): 5 scatti, uno per misura ----------
-// Foto con la fotocamera con la bolla (guided-camera.js) o dalla galleria → JPEG senza GPS → readMeasure →
-// proposta da confermare. Stato (non le foto) in localStorage "ll_mshots"; anteprime solo in memoria.
+// ---------- MISURE DALLE PRIME 5 FOTO (in base alla posizione nella griglia) ----------
+// Foto 1 lunghezza, 2 fondo, 3 ascella-ascella, 4 spalle, 5 manica (SLOT_ROLES); dalla 6 in poi fronte, retro, dettagli.
+// La copertina è la foto 6. Se le foto si spostano conta il nuovo ordine: la foto che entra in una posizione 1-5 viene
+// letta per quella misura e la proposta della foto uscita (se non confermata) sparisce. Casella «ll_mfirst» (attiva).
+// Stato per misura in localStorage "ll_mshots": { uid della foto, status reading|done, reading }.
 const MSHOT_KEY = "ll_mshots";
 S.mshots = (() => { try { return JSON.parse(store.get(MSHOT_KEY, "{}")) || {}; } catch (_) { return {}; } })();
-const mthumbs = new Map();
-let mcam = null;
 function saveMshots() { store.set(MSHOT_KEY, JSON.stringify(S.mshots)); }
-function clearMshots() { S.mshots = {}; saveMshots(); mthumbs.forEach(u => URL.revokeObjectURL(u)); mthumbs.clear(); renderMshots(); }
-function mshotStatus(st) {
-  if (!st) return "Da fare";
+function clearMshots() { S.mshots = {}; saveMshots(); renderMshots(); }
+function measureFirst() { return store.get("ll_mfirst", "1") === "1" && S.cat !== "Scarpe"; }
+const photoItems = () => S.items.filter(i => !i.sizeChart);
+function coverIndex() { return measureFirst() ? SLOT_ROLES.length : 0; }
+function coverItem() { return photoItems()[coverIndex()] || null; }
+function measureRoleOf(it) {
+  if (!it || it.sizeChart || !measureFirst()) return null;
+  const i = photoItems().indexOf(it);
+  return i >= 0 && i < SLOT_ROLES.length ? SLOT_ROLES[i] : null;
+}
+// ordine per l'annuncio (file, condivisione, Claude): dalla copertina in poi, poi le foto misure, la scheda misure per ultima
+function listingItems(list) {
+  list = list || S.items;
+  const p = list.filter(i => !i.sizeChart), ci = measureFirst() ? Math.min(SLOT_ROLES.length, p.length) : 0;
+  return p.slice(ci).concat(p.slice(0, ci), list.filter(i => i.sizeChart));
+}
+function itemUid(it) { if (!it.uid) it.uid = "d" + Date.now().toString(36) + Math.random().toString(36).slice(2, 6); return it.uid; }
+const mshotOf = role => S.mshots[role] ? Object.assign({ role }, S.mshots[role]) : null;
+function mshotStatus(role, st, it) {
+  if (!it) return "Manca la foto: le prime 5 foto sono le misure";
+  if (!st || st.uid !== it.uid) return !apiKey ? "Serve la chiave Claude (Impostazioni)" : mode() === "photos" ? "In «Solo foto» non leggo le misure"
+    : it.mfresh ? "In attesa…" : $(MEASURES[role]).value.trim() ? "Misura già nel campo (tocca «Leggi» per rileggerla dalla foto)" : "Tocca «Leggi» per leggere il metro";
   if (st.status === "reading") return "Leggo il metro…";
-  const r = st.reading; if (!r) return "Lettura interrotta: rifai la foto";
-  if (r.tipo === "illeggibile") return r.nota || "Non riesco a leggere il metro: rifai la foto";
-  const ok = !S.mprop[st.role];
+  const r = st.reading; if (!r) return "Lettura interrotta: tocca «Rileggi»";
+  if (r.tipo === "illeggibile") return r.nota || "Non riesco a leggere il metro";
+  const ok = !S.mprop[role];
   return `${r.tipo === "letta" ? "Letta" : "Stimata"}: ${fmtCm(r.valore_cm)} cm${r.tipo === "stimata" ? " ±" + fmtCm(r.margine_cm) : ""}${ok ? " · confermata ✓" : " · conferma qui sopra"}`;
+}
+function thumbOf(it) {
+  const src = it && (it.proc || it.cv); if (!src || !src.width) return "";
+  try { const c = document.createElement("canvas"); c.width = 72; c.height = Math.round(72 * src.height / src.width); c.getContext("2d").drawImage(src, 0, 0, c.width, c.height); return c.toDataURL("image/jpeg", 0.7); } catch (_) { return ""; }
 }
 function renderMshots() {
   const M = window.LL_MEASURES, box = $("mshotList"); if (!M || !box) return;
+  const on = measureFirst(); box.hidden = !on;
+  const h = $("mshotsHint"); if (h) h.hidden = !on;
+  if (!on) { box.innerHTML = ""; return; }
   const esc = t => String(t == null ? "" : t).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
-  box.innerHTML = M.SHOTS.map(m => {
-    const st = S.mshots[m.role] ? Object.assign({ role: m.role }, S.mshots[m.role]) : null, r = st && st.reading;
-    const cls = !st ? "" : st.status === "reading" ? " busy" : r && r.tipo !== "illeggibile" ? " ok" : " bad";
-    const th = mthumbs.get(m.role);
-    return `<div class="mrow${cls}" data-role="${m.role}">
-      <span class="mill">${M.ILL[m.role] || ""}</span>
-      <div class="mtxt"><strong>${esc(m.title)}</strong><small>${esc(m.tips[0])}</small><small class="mst">${esc(mshotStatus(st))}</small></div>
-      <div class="mbtns">${th ? `<img class="mthumb" src="${th}" alt="">` : ""}
-        <button type="button" class="btn small${st ? "" : " primary"}" data-mshot="${m.role}" ${st && st.status === "reading" ? "disabled" : ""}>${st ? "Rifai" : "📷 Scatta"}</button>
-        <button type="button" class="linkbtn" data-mgal="${m.role}">Galleria</button></div></div>`;
+  const p = photoItems();
+  box.innerHTML = SLOT_ROLES.map((role, i) => {
+    const m = M.SHOTS.find(x => x.role === role), it = p[i] || null, st = mshotOf(role), cur = st && it && st.uid === it.uid ? st : null, r = cur && cur.reading;
+    const cls = !it ? " bad" : !cur ? "" : cur.status === "reading" ? " busy" : r && r.tipo !== "illeggibile" ? " ok" : " bad";
+    const th = thumbOf(it);
+    return `<div class="mrow${cls}" data-role="${role}">
+      ${th ? `<img class="mthumb" src="${th}" alt="">` : `<span class="mill">${M.ILL[role] || ""}</span>`}
+      <div class="mtxt"><strong>Foto ${i + 1} · ${esc(m.title)}</strong><small>${esc(m.tips[0])}</small><small class="mst">${esc(mshotStatus(role, st, it))}</small></div>
+      <div class="mbtns">${it && apiKey && !(cur && cur.status === "reading") && mode() !== "photos" ? `<button type="button" class="btn small" data-mread="${role}">${cur ? "Rileggi" : "Leggi"}</button>` : ""}</div></div>`;
   }).join("");
 }
-async function captureMshot(role, fromGallery) {
-  const M = window.LL_MEASURES, m = M && M.SHOTS.find(x => x.role === role); if (!m) return;
-  if (!apiKey) { setStatus("Per leggere il metro serve la chiave Claude: aggiungila in Impostazioni.", true); return; }
-  if (!mcam) mcam = window.createGuidedCamera({ plugin, haptic });
-  const shot = fromGallery ? await mcam.pickFile(false) : await mcam.openLevel({ title: m.title, hint: "Capo in piano, metro teso, telefono parallelo (bolla verde)" });
-  if (!shot || !shot.blob) return;
-  let raw;
-  try { raw = await window.LLImg.cleanJpeg(shot.blob).catch(() => null) || await window.LLImg.toJpeg(shot.blob, 4096, 0.95); }   // senza GPS, anche da HEIC
-  catch (e) { window.LLError && window.LLError.show({ detail: (e && e.message) || String(e), title: e && e.userTitle, text: e && e.userText }); return; }
-  if (mthumbs.has(role)) URL.revokeObjectURL(mthumbs.get(role));
-  mthumbs.set(role, URL.createObjectURL(raw));
-  S.mshots[role] = { status: "reading", at: Date.now() }; saveMshots(); renderMshots();
-  let r;
-  try { r = await readMeasure({ role, title: m.title, range: m.range, blob: raw, sensorTilt: shot.sensorTilt }); }
-  catch (e) { r = illegible((e && e.message) || "Lettura non riuscita: riprova."); }
-  S.mshots[role] = { status: "done", reading: r, at: Date.now() }; saveMshots();
-  if (r.tipo !== "illeggibile") proposeMeasure(role, r); else setStatus(m.title + ": " + r.nota, true);
+// legge le foto nelle posizioni 1-5 che non sono ancora state lette (al massimo 3 insieme)
+function msyncSoon() { clearTimeout(msyncTimer); msyncTimer = setTimeout(msync, 900); }
+function msync() {
+  if (draftRestoring) { msyncSoon(); return; }
+  const p = photoItems(), on = measureFirst();
+  let changed = false;
+  SLOT_ROLES.forEach((role, i) => {
+    const st = S.mshots[role], it = on ? p[i] : null;
+    if (st && (!it || st.uid !== it.uid)) {               // la foto di questa misura è cambiata (spostata, tolta, nuova)
+      if (S.mprop[role] && S.mprop[role].uid === st.uid) { delete S.mprop[role]; saveMprop(); decorateMeasures(document); }
+      delete S.mshots[role]; changed = true;
+    }
+    if (!it || !apiKey || mode() === "photos" || it.el.classList.contains("failed") || it.incoming || !(it.rawFile || it.file)) return;
+    const cur = S.mshots[role];
+    if (cur && cur.uid === it.uid) return;               // già letta (o in lettura)
+    // da sola legge solo le foto appena aggiunte o spostate (o una lettura interrotta dalla chiusura dell'app):
+    // un articolo riaperto dal Magazzino non costa nulla finché non tocchi «Leggi»
+    if (!it.mfresh && !(it.uid && mresume.has(it.uid))) return;
+    readSlot(role, it); changed = true;
+  });
+  if (changed) saveMshots();
   renderMshots();
 }
-section("misure dalle foto: scatti", () => {
-  // una lettura rimasta a metà (app chiusa) non si può riprendere: la foto non è salvata
-  Object.values(S.mshots).forEach(st => { if (st.status === "reading") { st.status = "done"; st.reading = null; } });
+async function readSlot(role, it) {
+  const M = window.LL_MEASURES, m = M.SHOTS.find(x => x.role === role), uid = itemUid(it), pos = SLOT_ROLES.indexOf(role) + 1;
+  S.mshots[role] = { uid, status: "reading", at: Date.now() }; saveMshots(); renderMshots();
+  if (mreading >= 3) await new Promise(res => mwait.push(res));
+  mreading++;
+  let r;
+  try {
+    if (!S.mshots[role] || S.mshots[role].uid !== uid) return;   // nel frattempo la foto è stata spostata
+    const blob = await originalBlob(it);
+    r = await readMeasure({ role, title: m.title, tip: m.tips.join(" "), range: m.range, blob, pos });
+  } catch (e) { r = illegible((e && e.message) || "Lettura non riuscita: tocca «Rileggi»."); }
+  finally { mreading--; const nx = mwait.shift(); if (nx) nx(); }
+  if (!r || !S.mshots[role] || S.mshots[role].uid !== uid) return;
+  it.mfresh = false; mresume.delete(uid);
+  S.mshots[role] = { uid, status: "done", reading: r, at: Date.now() }; saveMshots();
+  if (r.tipo !== "illeggibile") proposeMeasure(role, r, uid);
+  else { if (S.mprop[role]) dropMeasureProposal(role); setStatus(r.nota, true); }
+  renderMshots();
+}
+const measuresReading = () => SLOT_ROLES.some(r => S.mshots[r] && S.mshots[r].status === "reading");
+// testo per il campo «Dimensioni» di Vestiaire Collective (solo misure confermate, nell'ordine delle foto)
+function measuresPlain() {
+  const m = getDetails().measures;
+  return SLOT_ROLES.filter(k => m[k]).map(k => `${MEASURE_NAMES[k].replace(/^./, c => c.toUpperCase())}: ${String(m[k]).replace(".", ",")} cm`).join("\n");
+}
+section("misure dalle prime 5 foto", () => {
+  // una lettura rimasta a metà (app chiusa) si rifà: lo stato torna «da leggere»
+  Object.keys(S.mshots).forEach(k => { if (S.mshots[k].status === "reading") { if (S.mshots[k].uid) mresume.add(S.mshots[k].uid); delete S.mshots[k]; } });
   saveMshots();
+  const cb = $("mFirst");
+  cb.checked = store.get("ll_mfirst", "1") === "1";
+  cb.addEventListener("change", () => { store.set("ll_mfirst", cb.checked ? "1" : "0"); refresh(); msync(); });
   $("mshotList").addEventListener("click", e => {
-    const b = e.target.closest("[data-mshot],[data-mgal]"); if (!b || b.disabled) return;
-    captureMshot(b.dataset.mshot || b.dataset.mgal, !!b.dataset.mgal);
+    const b = e.target.closest("[data-mread]"); if (!b) return;
+    const role = b.dataset.mread, it = photoItems()[SLOT_ROLES.indexOf(role)];
+    if (it) { delete S.mshots[role]; it.mfresh = true; readSlot(role, it); }
+  });
+  $("copyMeasures").addEventListener("click", async () => {
+    const blk = measureBlock(); if (blk) { setStatus(blk, true); return; }
+    const t = measuresPlain(); if (!t) { setStatus("Nessuna misura confermata da copiare.", true); return; }
+    await copyPlain(t); setStatus("Misure copiate: incollale nel campo «Dimensioni» di Vestiaire Collective.");
   });
   renderMshots();
 });
@@ -520,7 +604,7 @@ function setCategory(v) {
   S.cat = v; segSet("cat", v);
   const hints = { Scarpe: "es. 42 EU", Abbigliamento: "es. M o 44 IT", Capispalla: "es. L o 50 IT" };
   $("size").placeholder = hints[v] || "";
-  $("measuresField").hidden = v === "Scarpe"; sizeChartSoon();
+  $("measuresField").hidden = v === "Scarpe"; sizeChartSoon(); refresh();
 }
 // ---------- dettagli: lettura e scrittura ----------
 function getDetails() {
@@ -621,7 +705,7 @@ function addFiles(list) {
   $("status").classList.remove("err");
   for (const f of files) {
     if (S.items.length >= MAX) { skipped++; continue; }
-    startItem(newItem(f, { incoming: true }));
+    const nit = newItem(f, { incoming: true }); nit.mfresh = true; startItem(nit);
   }
   refresh(); sizeChartSoon();   // la scheda misure torna in fondo
   if (skipped) setStatus(`Massimo ${MAX} foto: ${skipped} non aggiunte.`, true);
@@ -965,10 +1049,18 @@ function onDragEnd(e) {
   grid.classList.remove("sorting");
   setTimeout(() => el.classList.remove("dropping"), 260);
   refresh();
-  if (d.to !== d.from) setStatus(d.to === 0 ? "Nuova copertina impostata." : `Foto spostata in posizione ${d.to + 1}.`);
+  if (d.to !== d.from) {
+    S.items.forEach(i => { if (measureRoleOf(i)) i.mfresh = true; });   // conta il nuovo ordine: le foto 1-5 si rileggono
+    const r = measureRoleOf(d.it);
+    setStatus(r ? `Foto ${d.to + 1}: la leggo come misura «${MEASURE_NAMES[r]}».` : d.it === coverItem() ? "Nuova copertina impostata." : `Foto spostata in posizione ${d.to + 1}.`);
+  }
 }
 
-function label(it) { if (it.sizeChart) return "Misure"; return S.items[0] === it ? "Copertina" : String(S.items.indexOf(it) + 1); }
+function label(it) {
+  if (it.sizeChart) return "Misure";
+  const r = measureRoleOf(it); if (r) return (SLOT_ROLES.indexOf(r) + 1) + " · " + SLOT_SHORT[r];
+  return coverItem() === it ? "Copertina" : String(S.items.indexOf(it) + 1);
+}
 function setWorking(it, on) {
   if (!it.el) return;
   it.el.classList.toggle("working", on);
@@ -989,7 +1081,8 @@ function removeItem(it) {
 }
 function refresh() {
   if (typeof draftSoon === "function") draftSoon();
-  S.items.forEach(it => { if (!it.el.classList.contains("failed")) it.badge.textContent = it.orig ? "Originale" : label(it); });
+  S.items.forEach(it => { it.el.classList.toggle("mslot", !!measureRoleOf(it)); if (!it.el.classList.contains("failed")) it.badge.textContent = it.orig ? "Originale" : label(it); });
+  if (typeof msyncSoon === "function") msyncSoon();
   const n = S.items.length, ready = S.items.filter(i => i.proc && !i.el.classList.contains("working")).length;
   const c = $("count"); const txt = `${n} / ${MAX}`;
   if (c.textContent !== txt) { c.textContent = txt; c.classList.remove("bump"); void c.offsetWidth; c.classList.add("bump"); }
@@ -1032,7 +1125,7 @@ async function orderedVersions() {
   return { finals: finals.filter((b, k) => keep[k]), origs: origs.filter((b, k) => keep[k]) };
 }
 async function orderedBlobs() {
-  const ok = S.items.filter(i => !i.el.classList.contains("failed"));
+  const ok = listingItems(S.items.filter(i => !i.el.classList.contains("failed")));
   return (await Promise.all(ok.map(i => i.outPromise))).filter(Boolean);
 }
 async function writeAll(blobs, directory, folder) {
@@ -1221,7 +1314,9 @@ function fallbackText() {
 
 on("go", async () => {
   if (S.writing || !S.items.length) return;
-  const ready = S.items.filter(i => i.src).slice(0, AI_PHOTOS);
+  if (measuresReading()) { setStatus("Sto ancora leggendo le misure dalle prime 5 foto: aspetta un attimo.", true); return; }
+  { const blk = measureBlock(); if (blk) { setStatus(blk, true); return; } }
+  const ready = listingItems().filter(i => i.src && !i.sizeChart && !measureRoleOf(i)).slice(0, AI_PHOTOS);
   if (!ready.length) { setStatus("Aspetta che le foto siano pronte.", true); return; }
   S.writing = true; $("go").disabled = true;
   $("resText").hidden = false;
@@ -1313,7 +1408,7 @@ async function copy(text, el) {
 // ---------- Magazzino (stock.js): ogni annuncio scritto o «solo foto» salvato diventa un articolo ----------
 let stock = null;
 function coverThumb() {
-  const it = S.items.find(i => i.cv && i.el.classList.contains("has-img"));
+  const c0 = coverItem(), it = c0 && c0.cv && c0.el.classList.contains("has-img") ? c0 : S.items.find(i => i.cv && i.el.classList.contains("has-img"));
   if (!it) return "";
   const c = document.createElement("canvas"); c.width = 96; c.height = Math.round(96 * it.cv.height / it.cv.width);
   try { c.getContext("2d").drawImage(it.proc || it.cv, 0, 0, c.width, c.height); return c.toDataURL("image/jpeg", 0.7); } catch (_) { return ""; }
@@ -1689,8 +1784,9 @@ async function createFitPhoto() {
   if (!f) return "Inserisci prima le misure in Carica.";
   if (!apiKey) return "Per il regista serve la chiave Claude: aggiungila in Impostazioni.";
   if (!openaiKey) return "Per il fotografo serve la chiave OpenAI: aggiungila in Impostazioni.";
-  const src = S.items.find(i => !i.sizeChart && !i.aiNative) || S.items.find(i => !i.sizeChart);
-  if (!src) return "Aggiungi prima una foto in Carica.";
+  const pics = photoItems().filter(i => !measureRoleOf(i));
+  const src = pics.find(i => !i.aiNative) || pics[0];
+  if (!src) return measureFirst() ? "Aggiungi la foto del fronte (6ª foto): le prime 5 sono le misure." : "Aggiungi prima una foto in Carica.";
   if (!S.archId) S.archId = S.histId || ("a" + Date.now().toString(36));
   const artId = S.archId, A = window.LLArchive;
   const t = S.text || {}, d = getDetails();
@@ -1711,7 +1807,7 @@ async function createFitPhoto() {
         if (S.histId) snapshotSoon(S.histId);
         archiveSoon();
         it.director = record(r);
-        moveTo(it, 1);
+        moveTo(it, coverIndex() + 1);
         S.fitPhoto = f.height;
       }
       appToast("Foto vestibilità pronta ✓ (" + costLine(r.costs) + ")");
@@ -1722,7 +1818,7 @@ async function createFitPhoto() {
     } finally { coverFree(); if (window.LLKeep) window.LLKeep.end(); }
   };
   job();
-  return "Foto vestibilità in lavorazione nella scatola ⏳ Modella ideale di " + f.height + " cm. Puoi continuare: arriva in seconda posizione.";
+  return "Foto vestibilità in lavorazione nella scatola ⏳ Modella ideale di " + f.height + " cm. Puoi continuare: arriva subito dopo la copertina.";
 }
 section("vestibilità", () => {
   ["mShoulders", "mPit", "mLength", "mSleeve", "mHem"].forEach(id => $(id).addEventListener("input", () => setTimeout(updateFitInfo, 0)));
@@ -1733,12 +1829,8 @@ section("vestibilità", () => {
   });
 });
 
-function moveToFront(it) {
-  const i = S.items.indexOf(it); if (i <= 0) return;
-  S.items.splice(i, 1); S.items.unshift(it);
-  S.items.forEach(x => $("grid").append(x.el));
-  refresh();
-}
+// la copertina va al posto della copertina: prima foto, o la 6ª quando le prime 5 sono le misure
+function moveToFront(it) { if (S.items.indexOf(it) !== coverIndex()) moveTo(it, coverIndex()); }
 // Copertina in SOTTOFONDO: regista (Claude) → 1 scatto (OpenAI) [→ controllo se acceso], senza bloccare lo schermo.
 // L'articolo entra subito nella scatola «in lavorazione»; quando la foto arriva va in Archivio e, se l'articolo
 // è ancora aperto in Carica, diventa la copertina (badge AI). Intanto si può caricare l'articolo successivo.
@@ -1789,6 +1881,8 @@ async function directorAuto(job, onStep) {
   return { choice: "ai", blob: s.blob, brief: b.brief, report, prompt, shots: [{ prompt, approvata: report.approvata, voto: report.voto }], costs };
 }
 async function createCover(it, useRef) {
+  if (!it || measureRoleOf(it)) it = coverItem();
+  if (!it) return "La copertina è la foto 6 (il fronte): le prime 5 sono le misure. Aggiungi la foto del fronte in Carica.";
   if (!apiKey) return "Per il regista serve la chiave Claude: aggiungila in Impostazioni.";
   if (!openaiKey) return "Per il fotografo serve la chiave OpenAI: aggiungila in Impostazioni.";
   if (!S.archId) S.archId = S.histId || ("a" + Date.now().toString(36));
@@ -1897,7 +1991,7 @@ function openViewer(it) {
 }
 section("visualizzatore", () => {
   viewer = window.createViewer({
-    items: viewable,
+    items: viewable, label,
     tileRect: it => (it.el && it.el.isConnected && !$("tab-home").hidden) ? it.el.getBoundingClientRect() : null,
     placeholder, fullUrl,
     aspect: () => S.fmt === "34" ? 4 / 3 : 1,
@@ -1915,7 +2009,7 @@ section("visualizzatore", () => {
 section("studio", () => {
   const rerender = list => Promise.all(list.map(it => enqueue(() => renderItem(it))));
   studio = window.createStudio({
-    items: viewable,
+    items: viewable, label,
     thumbSource: it => it.proc || it.cv,
     isWorking: it => it.el.classList.contains("working"),
     editLabel,

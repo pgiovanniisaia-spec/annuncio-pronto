@@ -49,7 +49,7 @@
         if (!t) { t = makeThumb(it); thumbs.set(it.id, t); }
         if (strip.children[i] !== t.el) strip.insertBefore(t.el, strip.children[i] || null);
         draw(t, it);
-        t.n.textContent = i === 0 ? "Copertina" : String(i + 1);
+        t.n.textContent = api.label ? api.label(it) : i === 0 ? "Copertina" : String(i + 1);
         const on = sel.has(it.id);
         t.el.classList.toggle("on", on);
         t.el.setAttribute("aria-selected", String(on));

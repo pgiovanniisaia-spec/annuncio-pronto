@@ -43,7 +43,7 @@
       setImg(imgs[2], list[idx + 1]);
       slides[0].hidden = !list[idx - 1]; slides[2].hidden = !list[idx + 1];
       const it = list[idx];
-      $("vCount").textContent = `${idx + 1} / ${list.length}` + (idx === 0 ? " · Copertina" : "");
+      $("vCount").textContent = `${idx + 1} / ${list.length}` + (api.label ? (it && api.label(it) !== String(idx + 1) ? " · " + api.label(it) : "") : idx === 0 ? " · Copertina" : "");
       stage.classList.toggle("busy", !!(it && api.isWorking(it)));
       $("vReport").hidden = !(it && api.hasReport && api.hasReport(it));
       resetZoom(false); setOffset(0, false);
