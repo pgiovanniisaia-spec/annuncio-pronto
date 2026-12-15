@@ -41,9 +41,10 @@
   // foto originale a piena risoluzione: solo orientamento corretto (EXIF) e lato max MAX_SIDE, JPEG 95
   async function fullQuality(blob, rot) {
     let bmp;
-    try { bmp = await createImageBitmap(blob, { imageOrientation: "from-image" }); }
-    catch (_) {
-      bmp = await new Promise((res, rej) => { const im = new Image(), u = URL.createObjectURL(blob); im.onload = () => { URL.revokeObjectURL(u); res(im); }; im.onerror = () => { URL.revokeObjectURL(u); rej(new Error("decode")); }; im.src = u; });
+    if (window.LLImg) bmp = await window.LLImg.decode(blob);
+    else {
+      try { bmp = await createImageBitmap(blob, { imageOrientation: "from-image" }); }
+      catch (_) { bmp = await new Promise((res, rej) => { const im = new Image(), u = URL.createObjectURL(blob); im.onload = () => { URL.revokeObjectURL(u); res(im); }; im.onerror = () => { URL.revokeObjectURL(u); rej(new Error("decode")); }; im.src = u; }); }
     }
     const w0 = bmp.width, h0 = bmp.height, k = Math.min(1, MAX_SIDE / Math.max(w0, h0));
     const w = Math.round(w0 * k), h = Math.round(h0 * k), r = (((rot || 0) % 360) + 360) % 360;

@@ -28,9 +28,10 @@
   // ---------- utilità immagini ----------
   async function blobToCanvas(blob, maxSide) {
     let bmp;
-    try { bmp = await createImageBitmap(blob, { imageOrientation: "from-image" }); }
-    catch (_) {
-      bmp = await new Promise((res, rej) => { const im = new Image(), u = URL.createObjectURL(blob); im.onload = () => { URL.revokeObjectURL(u); res(im); }; im.onerror = () => { URL.revokeObjectURL(u); rej(new Error("decode")); }; im.src = u; });
+    if (window.LLImg) bmp = await window.LLImg.decode(blob);
+    else {
+      try { bmp = await createImageBitmap(blob, { imageOrientation: "from-image" }); }
+      catch (_) { bmp = await new Promise((res, rej) => { const im = new Image(), u = URL.createObjectURL(blob); im.onload = () => { URL.revokeObjectURL(u); res(im); }; im.onerror = () => { URL.revokeObjectURL(u); rej(new Error("decode")); }; im.src = u; }); }
     }
     const k = Math.min(1, (maxSide || 1600) / Math.max(bmp.width, bmp.height));
     const c = document.createElement("canvas"); c.width = Math.round(bmp.width * k); c.height = Math.round(bmp.height * k);

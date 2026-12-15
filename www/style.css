@@ -217,7 +217,13 @@ textarea.outtext{font-size:15px;line-height:1.5}
   background:#7A1F1F;color:#fff;border-radius:12px;padding:10px 12px;font-size:13px;box-shadow:0 6px 24px rgba(0,0,0,.35)}
 #errbox .errhead{display:flex;justify-content:space-between;align-items:center;gap:8px}
 #errbox button{font:inherit;font-weight:600;background:rgba(255,255,255,.18);color:#fff;border:0;border-radius:8px;padding:5px 10px}
-#errbox ul{margin:6px 0 0;padding-left:18px;font-family:var(--mono);font-size:12px;white-space:pre-wrap;overflow-wrap:anywhere}
+#errbox ul{margin:8px 0 0;padding:0;list-style:none;display:flex;flex-direction:column;gap:8px;font-size:14.5px;line-height:1.4}
+#errbox li b{display:inline;font-weight:700}
+#errbox li .errn{font-size:12px;opacity:.8}
+#errbox li span:last-child{display:block}
+#errbox .errdet{margin-top:10px;font-size:13px}
+#errbox .errdet summary{cursor:pointer;opacity:.85}
+#errbox .errdet pre{margin:6px 0;max-height:22vh;overflow:auto;font-family:var(--mono);font-size:11.5px;white-space:pre-wrap;overflow-wrap:anywhere;background:rgba(0,0,0,.18);border-radius:8px;padding:8px}
 
 /* ---------- visualizzatore a schermo intero ---------- */
 #viewer{position:fixed;inset:0;z-index:90;color:#fff;touch-action:none;user-select:none;-webkit-user-select:none}
@@ -570,3 +576,5 @@ html.director-open{overflow:hidden}
 .boxwork.err{background:#f6e3e0;color:#7a2a20}
 
 .fitinfo{font-size:14px;line-height:1.45;padding:10px 12px;border-radius:12px;background:color-mix(in srgb, var(--accent) 10%, transparent);margin:8px 0}
+.ref-cell.bad .ref-pick{display:grid;place-items:center;background:var(--warn-bg)}
+.ref-bad{font-size:11.5px;font-weight:600;color:var(--warn);padding:6px;text-align:center}

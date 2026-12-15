@@ -7,6 +7,9 @@ const $ = id => document.getElementById(id);
 const MAX = 20;          // foto per annuncio, come Vinted
 const AI_PHOTOS = 5;     // foto inviate a Claude (le prime)
 const WORK_SIDE = 1500;  // larghezza di decodifica della copia di lavoro
+// misure (id dei campi): definite qui in cima perché il codice d'avvio (es. anteprima della descrizione) le usa subito
+const MEASURES = { shoulders: "mShoulders", pit: "mPit", length: "mLength", sleeve: "mSleeve", hem: "mHem" };
+const MEASURE_NAMES = { shoulders: "spalle", pit: "ascella-ascella", length: "lunghezza", sleeve: "manica", hem: "fondo (larghezza orlo)" };
 const S = { items: [], cat: "Scarpe", tone: "amichevole", fmt: "34", writing: false, text: null, histId: null };
 let nextId = 1;
 let viewer = null, studio = null;   // creati più in basso (viewer.js, studio.js)
@@ -295,7 +298,7 @@ function updateDescNow() {
   h.textContent = !n ? "Nessuna foto in Carica: aggiungi o riapri un articolo." : S.text ? `${n} foto · descrizione già scritta: puoi riscriverla col modello aggiornato.` : `${n} foto in Carica, descrizione ancora da scrivere.`;
 }
 section("misure", () => {
-  const ids = ["mShoulders", "mPit", "mLength", "mSleeve", "mHem"];   // MEASURES è definito più sotto
+  const ids = Object.values(MEASURES);
   ids.forEach(id => $(id).addEventListener("input", sizeChartSoon));
   $("mLength").addEventListener("input", () => setTimeout(showCut, 0));
   document.querySelectorAll("#coatCut button").forEach(b => b.addEventListener("click", () => { S.cut = b.dataset.v; showCut(); sizeChartSoon(); }));
@@ -392,8 +395,6 @@ function setCategory(v) {
   $("measuresField").hidden = v === "Scarpe"; sizeChartSoon();
 }
 // ---------- dettagli: lettura e scrittura (anche dal servizio guidato) ----------
-const MEASURES = { shoulders: "mShoulders", pit: "mPit", length: "mLength", sleeve: "mSleeve", hem: "mHem" };
-const MEASURE_NAMES = { shoulders: "spalle", pit: "ascella-ascella", length: "lunghezza", sleeve: "manica", hem: "fondo (larghezza orlo)" };
 function getDetails() {
   const measures = {};
   for (const [k, id] of Object.entries(MEASURES)) { const v = $(id).value.trim(); if (v) measures[k] = v; }
