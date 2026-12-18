@@ -249,7 +249,10 @@ S.mreads = loadJson(MREAD_KEY, {});    // letture per foto: { impronta: { ruolo:
 S.mslot = loadJson(MSLOT_KEY, {});     // quale foto (impronta) era in ogni posizione 1-5 l'ultima volta
 S.mbusy = {};                          // letture in corso: { ruolo: impronta }
 S.merr = {};                           // errori tecnici (solo in memoria): { ruolo: { fp, nota } }
-const READ_MODEL = () => directorModel;       // lettura dei numeri: il modello più accurato scelto per il regista
+// lettura del metro: prima Haiku (economico); Sonnet solo se la lettura è incerta o con «Rileggi con modello preciso»
+const READ_FAST = "claude-haiku-5-5", READ_PRECISE = "claude-sonnet-5-5";
+// lettura incerta = da rifare col modello preciso: stimata, margine oltre 1 cm, foto inclinata, valore poco plausibile
+function measureUnsure(r) { return !!r && (r.tipo === "stimata" || r.margine_cm > 1 || r.tilted || r.outRange); }
 const fmtCm = v => String(Math.round(v * 10) / 10).replace(".", ",");
 const MEASURE_ART = { length: "la lunghezza totale", hem: "la larghezza del fondo", pit: "l'ascella-ascella", shoulders: "le spalle", sleeve: "la manica" };
 function saveMprop() { store.set(MPROP_KEY, JSON.stringify(S.mprop)); }
@@ -369,7 +372,7 @@ async function readMeasure(o) {
         box: T.arr(T.num(""), "[x0,y0,x1,y1] da 0 a 1 (0,0 in alto a sinistra): metro + punti di inizio e fine della misura"),
         inclinata: T.bool("true se la foto non è scattata dall'alto (prospettiva evidente: il capo appare trapezoidale)")
       })
-    }, x => x.trovato && !(Array.isArray(x.box) && x.box.length === 4) ? 'il campo "box" deve avere 4 numeri' : "", READ_MODEL(), o.call);
+    }, x => x.trovato && !(Array.isArray(x.box) && x.box.length === 4) ? 'il campo "box" deve avere 4 numeri' : "", o.model || READ_FAST, o.call);
   const found = !!loc.trovato;
   const seems = loc.misura_giusta === false ? String(loc.sembra || "").trim() || "un'altra misura" : "";
   const tilted = !!loc.inclinata || (o.sensorTilt != null && o.sensorTilt > 10);
@@ -405,7 +408,7 @@ async function readMeasure(o) {
         bordo_px: T.arr(T.num(""), "[x,y] in pixel del bordo del capo dove finisce la misura")
       }, "dati della stima (zeri se non stimata o senza tacche)")
     })
-  }, x => !(Number(x.valore_cm) > 0) ? 'il campo "valore_cm" deve essere maggiore di 0: dai la tua stima migliore' : "", READ_MODEL(), o.call);
+  }, x => !(Number(x.valore_cm) > 0) ? 'il campo "valore_cm" deve essere maggiore di 0: dai la tua stima migliore' : "", o.model || READ_FAST, o.call);
   return checkMeasure(r, Object.assign({}, o, { found, seems, tilted }));
 }
 // controlli sulla risposta: calcolo della stima rifatto dall'app, margine, consigli (mai un errore)
@@ -435,7 +438,8 @@ function checkMeasure(r, o) {
   else if (cut && !redo) why.push("Il metro non arriva fino al bordo: ho stimato la parte che manca.");
   if (redo) why.push("Rifai la foto dall'alto per una lettura precisa.");
   const hint = why.length ? `Leggo ${tipo === "stimata" ? "circa " : ""}${fmtCm(v)} cm. ${why.join(" ")}` : "";
-  return { valore_cm: v, tipo, margine_cm: m, nota: String(r.nota || "").trim(), hint };
+  const outRange = !!(o.range && (v < o.range[0] || v > o.range[1]));
+  return { valore_cm: v, tipo, margine_cm: m, nota: String(r.nota || "").trim(), hint, tilted: !!(o.tilted || r.inclinata), outRange, modello: o.model || READ_FAST };
 }
 
 // ---------- MISURE DALLE PRIME 5 FOTO (in base alla posizione nella griglia) ----------
@@ -521,7 +525,8 @@ function renderMshots() {
     const badge = prop ? `<span class="mp-badge mp-${prop.tipo}">${prop.tipo === "letta" ? "Letta" : "Stimata ±" + fmtCm(prop.margine) + " cm"}</span>` : "";
     const th = thumbOf(it);
     const fix = it ? `<label class="mfix">${prop ? "Correggi" : val ? "Modifica" : "Scrivi"} <input type="number" inputmode="decimal" min="0" max="300" step="0.5" data-mfix="${role}" placeholder="cm" value=""></label>` : "";
-    const reread = it && apiKey && !busy && mode() !== "photos" ? `<button type="button" class="btn small" data-mread="${role}">${r || err ? "Rileggi" : "Leggi"}</button>` : "";
+    const reread = it && apiKey && !busy && mode() !== "photos" ? `<button type="button" class="btn small" data-mread="${role}">${r || err ? "Rileggi" : "Leggi"}</button>` +
+      (r || err ? `<button type="button" class="btn small" data-mread="${role}" data-precise="1">Rileggi con modello preciso</button>` : "") : "";
     return `<div class="mrow${cls}" data-role="${role}">
       ${th ? `<img class="mthumb" src="${th}" alt="">` : `<span class="mill">${M.ILL[role] || ""}</span>`}
       <div class="mtxt"><strong>Foto ${i + 1} · ${esc(m.title)}</strong><small>${esc(m.tips[0])}</small><small class="mst">${esc(st)} ${badge}</small>${tip ? `<small class="mtip">${esc(tip)}</small>` : ""}</div>
@@ -568,7 +573,7 @@ async function msync() {
   } finally { msyncRun = false; }
   renderMshots();
 }
-async function readSlot(role, it, fp) {
+async function readSlot(role, it, fp, precise) {
   const M = window.LL_MEASURES, m = M.SHOTS.find(x => x.role === role), pos = SLOT_ROLES.indexOf(role) + 1;
   S.mbusy[role] = fp; delete S.merr[role]; renderMshots();
   if (mreading >= 3) await new Promise(res => mwait.push(res));
@@ -577,7 +582,12 @@ async function readSlot(role, it, fp) {
   try {
     if (S.mbusy[role] !== fp || S.mslot[role] !== fp) return;   // nel frattempo la foto è stata spostata
     const blob = await originalBlob(it);
-    r = await readMeasure({ role, title: m.title, tip: m.tips.join(" "), range: m.range, blob, pos, call: { what: "Misure", tag: articleKey() } });
+    const base = { role, title: m.title, tip: m.tips.join(" "), range: m.range, blob, pos, call: { what: "Misure", tag: articleKey() } };
+    r = await readMeasure(Object.assign({ model: precise ? READ_PRECISE : READ_FAST }, base));
+    // lettura incerta con Haiku: si rifà UNA volta col modello preciso (se fallisce resta la prima lettura)
+    if (!precise && measureUnsure(r) && S.mbusy[role] === fp) {
+      try { r = await readMeasure(Object.assign({ model: READ_PRECISE }, base)); } catch (_) {}
+    }
   } catch (e) {
     err = (e && (e.userText || e.message)) || "Lettura non riuscita: tocca «Rileggi».";
     if (window.LLError && window.LLError.explain) { try { const x = window.LLError.explain(err); if (x && x.text && x.title !== "Qualcosa non ha funzionato") err = x.text; } catch (_) {} }
@@ -608,7 +618,7 @@ section("misure dalle prime 5 foto", () => {
     const fp = await fpOf(it);
     if (S.mreads[fp]) { delete S.mreads[fp][role]; saveMreads(); }
     delete S.merr[role]; S.mslot[role] = fp; saveMslot();
-    readSlot(role, it, fp);
+    readSlot(role, it, fp, !!b.dataset.precise);
   });
   // correzione a mano accanto alla foto: vale come conferma del valore scritto
   box.addEventListener("change", e => {
