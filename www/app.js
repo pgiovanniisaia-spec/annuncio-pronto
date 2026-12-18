@@ -269,6 +269,25 @@ const measureValue = role => { const e = $(MEASURES[role]); return e ? e.value.t
 const isConfirmed = role => !!measureValue(role) && !S.mprop[role];
 function confirmedCount() { return SLOT_ROLES.filter(isConfirmed).length; }
 // quanto sono costate finora le letture delle misure dell'articolo aperto (registro ll_costs, voce «Misure»)
+// tetto di spesa per le letture delle misure di UN articolo (0,11 $ ≈ 0,10 €): oltre, si chiede prima di leggere ancora
+const MEASURE_CAP_USD = 0.11;
+S.mpaused = {};      // { ruolo: impronta } letture ferme per il tetto
+let mcapAsk = null;
+async function measureCapOk(manual) {
+  if (measureCost() < MEASURE_CAP_USD) return true;
+  const k = S.archId;
+  if (S.mcapOk === k) return true;
+  if (S.mcapNo === k && !manual) return false;          // l'utente ha detto di fermarsi: niente letture automatiche
+  if (!mcapAsk) {
+    const q = { title: "Misure: tetto di spesa raggiunto", body: `Le letture delle misure di questo articolo sono già costate ${usdText(measureCost())} (tetto ${usdText(MEASURE_CAP_USD)}, circa 0,10 €). Vuoi continuare a leggere?`, ok: "Continua a leggere", cancel: "Mi fermo qui" };
+    mcapAsk = (window.LLAsk ? window.LLAsk(q) : Promise.resolve({ ok: confirm(q.body) })).then(a => {
+      mcapAsk = null;
+      if (a.ok) { S.mcapOk = k; S.mpaused = {}; msyncSoon(); } else S.mcapNo = k;
+      return !!a.ok;
+    });
+  }
+  return mcapAsk;
+}
 function measureCost() { if (!S.archId) return 0; const c = costLedger()[S.archId]; return (c && c.parts && c.parts.Misure) || 0; }
 // blocca scrittura e copia dell'annuncio: con le misure dalle foto servono tutte e 5 confermate
 function measureBlock() {
@@ -331,7 +350,7 @@ function typedMeasure(role, value) {
 }
 function dropMeasureProposal(role) { if (S.mprop[role]) { delete S.mprop[role]; saveMprop(); decorateMeasures(document); refresh(); } }
 // nuovo articolo o articolo riaperto: via le proposte e le posizioni viste (le letture per foto restano in memoria)
-function clearMeasureProposals() { S.mprop = {}; saveMprop(); S.mslot = {}; saveMslot(); S.merr = {}; decorateMeasures(document); renderMshots(); }
+function clearMeasureProposals() { S.mprop = {}; saveMprop(); S.mslot = {}; saveMslot(); S.merr = {}; S.mpaused = {}; decorateMeasures(document); renderMshots(); }
 section("misure dalle foto", () => {
   document.addEventListener("click", e => { const b = e.target.closest("[data-mconfirm]"); if (b) { e.preventDefault(); confirmMeasure(b.dataset.mconfirm); haptic(); } });
   for (const [role, id] of Object.entries(MEASURES)) {
@@ -533,6 +552,7 @@ function renderMshots() {
     if (!it) { st = `Manca la foto ${i + 1}: le prime 5 foto sono le misure.`; }
     else if (busy) { cls = " busy"; st = "Leggo il metro…"; }
     else if (err) { cls = " bad"; st = err; }
+    else if (S.mpaused[role] && S.mpaused[role] === fp && !prop) { cls = " todo"; st = "Lettura in pausa"; tip = `Le misure di questo articolo hanno superato il tetto di ${usdText(MEASURE_CAP_USD)} (circa 0,10 €). Tocca «Leggi» per leggere lo stesso, oppure scrivi il valore.`; }
     else if (prop) {
       cls = " todo";
       st = `Da confermare: ${fmtCm(prop.valore)} cm`;
@@ -576,7 +596,7 @@ async function msync() {
       const canRead = apiKey && mode() !== "photos";
       if (prev === fp) {
         // stessa foto di prima: legge solo se non c'è ancora niente (lettura interrotta dalla chiusura dell'app)
-        if (canRead && !cachedReading(fp, role) && !S.mbusy[role] && !(S.merr[role] && S.merr[role].fp === fp) && !S.mprop[role] && !measureValue(role)) readSlot(role, it, fp);
+        if (canRead && !cachedReading(fp, role) && !S.mbusy[role] && S.mpaused[role] !== fp && !(S.merr[role] && S.merr[role].fp === fp) && !S.mprop[role] && !measureValue(role)) readSlot(role, it, fp);
         continue;
       }
       S.mslot[role] = fp; changed = true;
@@ -593,20 +613,24 @@ async function msync() {
   } finally { msyncRun = false; }
   renderMshots();
 }
-async function readSlot(role, it, fp, precise) {
+async function readSlot(role, it, fp, precise, manual) {
   const M = window.LL_MEASURES, m = M.SHOTS.find(x => x.role === role), pos = SLOT_ROLES.indexOf(role) + 1;
+  if (S.mbusy[role] === fp) return;
+  delete S.mpaused[role];
   S.mbusy[role] = fp; delete S.merr[role]; renderMshots();
   if (mreading >= 3) await new Promise(res => mwait.push(res));
   mreading++;
-  let r = null, err = "";
+  let r = null, err = "", paused = false;
   try {
     if (S.mbusy[role] !== fp || S.mslot[role] !== fp) return;   // nel frattempo la foto è stata spostata
+    // tetto di spesa: controllato quando tocca a questa foto (le letture precedenti sono già nel registro)
+    if (!(await measureCapOk(manual))) { paused = true; return; }
     const blob = await originalBlob(it);
     const base = { role, title: m.title, tip: m.tips.join(" "), range: m.range, blob, pos, call: { what: "Misure", tag: articleKey(), maxAttempts: 2 } };
     // una chiamata con Haiku sulla foto a ~1200 px; se incerta (o «Rileggi con modello preciso») UNA seconda
     // chiamata: ritaglio del metro ad alta risoluzione letto da Sonnet (se fallisce resta la prima lettura)
     r = await readMeasure(Object.assign({ model: READ_FAST }, base));
-    if ((precise || measureUnsure(r)) && S.mbusy[role] === fp) {
+    if ((precise || measureUnsure(r)) && S.mbusy[role] === fp && (precise || await measureCapOk(manual))) {
       try { r = await readMeasure(Object.assign({ model: READ_PRECISE, detail: true, quick: r.quick }, base)); } catch (e) { if (precise) throw e; }
     }
     if (r) delete r.quick;
@@ -616,6 +640,7 @@ async function readSlot(role, it, fp, precise) {
   } finally {
     mreading--; const nx = mwait.shift(); if (nx) nx();
     if (S.mbusy[role] === fp) delete S.mbusy[role];
+    if (paused) { S.mpaused[role] = fp; renderMshots(); }
   }
   if (r) {
     (S.mreads[fp] = S.mreads[fp] || {})[role] = { reading: r, at: Date.now() }; saveMreads();
@@ -640,7 +665,7 @@ section("misure dalle prime 5 foto", () => {
     const fp = await fpOf(it);
     if (S.mreads[fp]) { delete S.mreads[fp][role]; saveMreads(); }
     delete S.merr[role]; S.mslot[role] = fp; saveMslot();
-    readSlot(role, it, fp, !!b.dataset.precise);
+    readSlot(role, it, fp, !!b.dataset.precise, true);
   });
   // correzione a mano accanto alla foto: vale come conferma del valore scritto
   box.addEventListener("change", e => {
