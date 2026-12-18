@@ -85,7 +85,8 @@
         list.appendChild(li);
         shown[key] = { n: 1, count: c };
       }
-      if (detail) pre.textContent += (pre.textContent ? "\n\n" : "") + new Date().toLocaleTimeString("it-IT") + " · " + detail;
+      // lo stesso dettaglio tecnico si scrive una volta sola (il conteggio è già nella riga)
+      if (detail && pre.textContent.indexOf(" · " + detail) < 0) pre.textContent += (pre.textContent ? "\n\n" : "") + new Date().toLocaleTimeString("it-IT") + " · " + detail;
       box.querySelector(".errtitle").textContent = list.children.length > 1 ? "Ci sono dei problemi" : "Qualcosa non ha funzionato";
       box.hidden = false;
     } catch (_) {}

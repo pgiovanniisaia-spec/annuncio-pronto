@@ -1439,9 +1439,10 @@ async function callClaudeB64(images, prompt, maxTokens, tool, validate, modelOve
 }
 
 function errMsg(e, offline) {
+  if (e.code === "credit") return e.message;
   if (e.status === 401 || e.status === 403) return "Chiave API non valida: controllala in Impostazioni.";
   if (e.status === 429) return "Troppe richieste ravvicinate: riprova tra un minuto.";
-  if (e.status === 400) return "Richiesta rifiutata. Controlla credito e modello su console.anthropic.com.";
+  if (e.status === 400) return e.message;   // frase di friendly(); il messaggio vero è nei «Dettagli»
   if (e.status === 529 || e.status >= 500) return "Il servizio è occupato: riprova tra poco.";
   if (e.code === "badresponse") return "Claude non ha risposto correttamente: tocca di nuovo il pulsante per riprovare.";
   if (e.code === "refusal" || e.code === "nokey") return e.message;

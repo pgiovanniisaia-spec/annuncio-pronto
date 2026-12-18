@@ -52,12 +52,27 @@
     return null;
   }
 
+  // credito finito: l'API risponde 400 (a volte 402) con «Your credit balance is too low…»
+  const isCredit = (status, msg) => (status === 400 || status === 402 || status === 403) && /credit balance|credits?\b|billing|purchase/i.test(msg || "");
   function friendly(status, msg) {
+    if (isCredit(status, msg)) return "Credito Anthropic finito: ricarica su console.anthropic.com";
     if (status === 401 || status === 403) return "Chiave Claude non valida: controllala in Impostazioni.";
     if (status === 429) return "Claude: troppe richieste ravvicinate, riprova tra un minuto.";
     if (status === 529 || status >= 500) return "Claude è occupato: riprova tra poco.";
-    if (status === 400) return "Richiesta rifiutata da Claude: controlla credito e modello su console.anthropic.com.";
+    if (status === 404) return "Modello Claude non trovato: va aggiornato il nome del modello nell'app.";
+    if (status === 400) return "Richiesta rifiutata da Claude: il motivo esatto è in «Dettagli per chi ti aiuta».";
     return "Claude non raggiungibile.";
+  }
+  // errore HTTP: chi usa l'app vede la frase italiana, il messaggio vero dell'API va nei «Dettagli per chi ti aiuta»
+  function showHttpError(status, msg, o) {
+    try {
+      if (!window.LLError || status === 429 || status >= 500) return;     // occupato/troppe richieste: basta il messaggio
+      window.LLError.show({
+        title: isCredit(status, msg) ? "Credito Anthropic finito" : "Claude ha rifiutato la richiesta",
+        text: friendly(status, msg),
+        detail: `Claude ${o.model || ""} (${o.what || "Claude"}) · HTTP ${status}: ${msg || "(nessun messaggio)"}`
+      });
+    } catch (_) {}
   }
 
   /**
@@ -105,8 +120,10 @@
         res = await fetch(ENDPOINT, { method: "POST", headers: { "content-type": "application/json", "x-api-key": o.key, "anthropic-version": "2023-06-01", "anthropic-dangerous-direct-browser-access": "true" }, body: JSON.stringify(body) });
       } catch (_) { const e = new Error("Nessuna connessione con Claude."); e.code = "offline"; e.cost = cost; throw e; }
       if (!res.ok) {
-        let msg = ""; try { msg = ((await res.json()).error || {}).message || ""; } catch (_) {}
-        const e = new Error(friendly(res.status, msg)); e.status = res.status; e.code = "http"; e.raw = msg; e.cost = cost; throw e;
+        let msg = ""; try { const j = await res.json(); msg = ((j.error || {}).type ? j.error.type + ": " : "") + ((j.error || {}).message || ""); } catch (_) {}
+        showHttpError(res.status, msg, o);
+        const e = new Error(friendly(res.status, msg)); e.status = res.status; e.code = isCredit(res.status, msg) ? "credit" : "http"; e.raw = msg; e.cost = cost;
+        e.userText = e.message; throw e;
       }
       const data = await res.json();
       const u = data.usage || {};
@@ -154,5 +171,5 @@
     return "";
   };
 
-  window.LLClaude = { callTool, S, need, tolerantParse, priceOf };
+  window.LLClaude = { callTool, S, need, tolerantParse, priceOf, friendly };
 })();
