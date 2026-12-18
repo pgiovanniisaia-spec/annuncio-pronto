@@ -492,6 +492,8 @@ async function hashBlob(blob) {
   let h = 2166136261; for (let i = 0; i < buf.length; i++) { h ^= buf[i]; h = Math.imul(h, 16777619); }
   return "f" + n.toString(36) + (h >>> 0).toString(16);
 }
+// impronta già nota (dalla bozza o dal Magazzino): niente ricalcolo e, soprattutto, niente nuova lettura
+function setFp(it, fp) { if (!it || !fp) return; it.fp = fp; it.fpFile = it.rawFile || it.file; it.fpP = Promise.resolve(fp); }
 function fpOf(it) {
   const f = it.rawFile || it.file;
   if (!f) return Promise.resolve(null);
@@ -600,7 +602,7 @@ async function readSlot(role, it, fp, precise) {
   try {
     if (S.mbusy[role] !== fp || S.mslot[role] !== fp) return;   // nel frattempo la foto è stata spostata
     const blob = await originalBlob(it);
-    const base = { role, title: m.title, tip: m.tips.join(" "), range: m.range, blob, pos, call: { what: "Misure", tag: articleKey() } };
+    const base = { role, title: m.title, tip: m.tips.join(" "), range: m.range, blob, pos, call: { what: "Misure", tag: articleKey(), maxAttempts: 2 } };
     // una chiamata con Haiku sulla foto a ~1200 px; se incerta (o «Rileggi con modello preciso») UNA seconda
     // chiamata: ritaglio del metro ad alta risoluzione letto da Sonnet (se fallisce resta la prima lettura)
     r = await readMeasure(Object.assign({ model: READ_FAST }, base));
@@ -1252,7 +1254,9 @@ async function orderedVersions() {
   const finals = await Promise.all(ok.map(i => i.outPromise));
   const origs = ok.map(i => (!i.sizeChart && i.rawFile && (i.aiNative || (i.edits && i.edits.size))) ? i.rawFile : null);
   const keep = finals.map((b, k) => !!b);
-  return { finals: finals.filter((b, k) => keep[k]), origs: origs.filter((b, k) => keep[k]) };
+  // impronte delle foto (per le misure): «Riapri» ritrova le letture già fatte anche se l'originale non è salvato
+  const fps = ok.map(i => (!i.sizeChart && i.fp) || null);
+  return { finals: finals.filter((b, k) => keep[k]), origs: origs.filter((b, k) => keep[k]), fps: fps.filter((b, k) => keep[k]) };
 }
 async function orderedBlobs() {
   const ok = listingItems(S.items.filter(i => !i.el.classList.contains("failed")));
@@ -1687,7 +1691,7 @@ function snapshotSoon(id) {
   const tick = async () => {
     const busy = queue.length || active || S.items.some(i => i.el.classList.contains("working") || !i.outPromise);
     if (busy && Date.now() - t0 < 60000) { snapTimer = setTimeout(tick, 600); return; }
-    try { const v = await orderedVersions(); await stock.savePhotos(id, v.finals, v.origs); } catch (_) {}
+    try { const v = await orderedVersions(); await stock.savePhotos(id, v.finals, v.origs); stock.patch(id, { fps: v.fps }); } catch (_) {}
   };
   snapTimer = setTimeout(tick, 600);
 }
@@ -1696,7 +1700,7 @@ async function saveStockNow(extra) {
   const id = stock.upsert(Object.assign({ id: S.histId || undefined, archId: articleKey(), cat: S.cat, photosOnly: !S.text, thumb: coverThumb() || undefined, details: getDetails() },
     S.text ? { titolo: S.text.titolo, descrizione: S.text.descrizione, hashtag: S.text.hashtag || [] } : {}, extra || {}));
   S.histId = id;
-  { const v = await orderedVersions(); await stock.savePhotos(id, v.finals, v.origs); }
+  { const v = await orderedVersions(); await stock.savePhotos(id, v.finals, v.origs); stock.patch(id, { fps: v.fps }); }
   return id;
 }
 // riapre un articolo del Magazzino in Carica: foto finali (già sistemate), dettagli e testo
@@ -1706,6 +1710,7 @@ async function reopenArticle(e, blobs, origs) {
   window.scrollTo({ top: 0 });
   // foto finali così come sono; dove c'è l'originale collegato torna anche «Originale» (e va all'AI)
   await loadGrid(blobs.map((b, i) => Object.assign({ blob: b, name: fname(i), stored: true }, origs && origs[i] ? { rawBlob: origs[i], origBlob: origs[i] } : {})));
+  { const full = (stock && stock.get(e.id)) || e; if (Array.isArray(full.fps)) S.items.forEach((it, i) => setFp(it, full.fps[i])); }
   if (["Scarpe", "Abbigliamento", "Capispalla"].includes(e.cat)) setCategory(e.cat);
   ["brand", "size", "material", "notes", ...Object.values(MEASURES)].forEach(id => { $(id).value = ""; });
   if (e.details) setDetails(e.details);
@@ -2254,7 +2259,7 @@ async function saveDraft() {
       const out = await it.outPromise; if (!out) continue;
       if (it.draftVer !== it.ver) { await draftDB.put(it.uid + ":out", out); it.draftVer = it.ver; }
       if (it.rawFile && !it.draftRaw) { await draftDB.put(it.uid + ":raw", it.rawFile); it.draftRaw = true; }
-      meta.push({ uid: it.uid, ai: !!(it.aiNative && it.edits.has("ai")), edits: [...it.edits], step: it.step || null, raw: !!it.rawFile, orig: !!(it.aiNative || it.edits.size), director: it.director || null });
+      meta.push({ uid: it.uid, ai: !!(it.aiNative && it.edits.has("ai")), edits: [...it.edits], step: it.step || null, raw: !!it.rawFile, orig: !!(it.aiNative || it.edits.size), director: it.director || null, fp: it.fp || null });
     }
     const prev = draftMeta();
     ((prev && prev.items) || []).forEach(x => { if (!meta.some(m => m.uid === x.uid)) { draftDB.del(x.uid + ":out"); draftDB.del(x.uid + ":raw"); } });
@@ -2276,7 +2281,7 @@ async function restoreDraft() {
     }
     if (d.cat) setCategory(d.cat);
     if (entries.length) await loadGrid(entries);
-    S.items.forEach((it, i) => { const m = entries[i] && entries[i]._m; if (!m) return; it.uid = m.uid; it.draftRaw = !!m.raw; (m.edits || []).forEach(x => it.edits.add(x)); paintEdits(it); });
+    S.items.forEach((it, i) => { const m = entries[i] && entries[i]._m; if (!m) return; it.uid = m.uid; it.draftRaw = !!m.raw; (m.edits || []).forEach(x => it.edits.add(x)); paintEdits(it); setFp(it, m.fp); });
     if (d.fields) setDetails(d.fields, d.fields._auto || []);
     S.histId = d.histId || null; S.archId = d.archId || null; S.cut = d.cut || null; S.fitPhoto = d.fitPhoto || 0; showCut();
     if (d.text && d.text.titolo) { S.text = d.text; $("resText").hidden = false; renderText(S.text, S.histId); $("go").textContent = "Riscrivi l'annuncio"; }

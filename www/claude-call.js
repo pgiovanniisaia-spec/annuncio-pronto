@@ -71,7 +71,9 @@
    * @param {object}   o.tool       { name, description, input_schema }
    * @param {number}   [o.maxTokens] predefinito 4000
    * @param {function} [o.validate] (input) => "" se va bene, altrimenti il problema (es. campo vuoto)
-   * @param {string}   [o.what]     nome per i messaggi ("Il regista", "Claude")
+   * @param {string}   [o.what]     nome per i messaggi e per il registro costi ("Il regista", "Misure")
+   * @param {string}   [o.tag]      articolo a cui attribuire il costo
+   * @param {number}   [o.maxAttempts] chiamate al massimo (predefinito 3; le misure usano 2)
    * @returns {Promise<{input:object, cost:number, attempts:number, repaired:boolean}>}
    *   Errore finale: e.code = "badresponse", e.raw = risposta grezza (per "Dettagli tecnici").
    */
@@ -91,7 +93,8 @@
     let maxTokens = Math.max(o.maxTokens || 4000, 1000), extra = "", cost = 0, attempts = 0;
     let retriedTokens = false, retriedMissing = false, lastRaw = "", lastProblem = "";
 
-    while (attempts < 3) {
+    const maxAttempts = Math.max(1, Math.min(3, o.maxAttempts || 3));
+    while (attempts < maxAttempts) {
       attempts++;
       const content = (o.images || []).map(data => ({ type: "image", source: { type: "base64", media_type: "image/jpeg", data } }));
       content.push({ type: "text", text: `${o.prompt}\n\nConsegna il risultato chiamando lo strumento \`${tool.name}\` una sola volta, senza altro testo.${extra}` });
