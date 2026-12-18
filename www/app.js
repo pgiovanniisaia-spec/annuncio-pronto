@@ -379,7 +379,7 @@ async function readMeasure(o) {
     let q = o.quick;
     if (!q) {
       const order = "Ordine delle foto: 1 lunghezza totale, 2 larghezza fondo, 3 ascella-ascella, 4 larghezza spalle, 5 lunghezza manica.";
-      q = await callClaudeB64([b64Of(canvasFrom(img, 0, 0, W, H, 1200), 0.85)], [
+      q = await callClaudeB64([b64Of(canvasFrom(img, 0, 0, W, H, o.side || 1200), 0.85)], [
         `${o.pos ? "Questa è la foto " + o.pos + " delle 5 foto delle misure. " : ""}Dovrebbe mostrare la misura «${name}» (${o.title}) di un capo steso in piano, con un metro a nastro sopra.`,
         o.tip ? "Dove va il metro per questa misura: " + o.tip : "",
         o.pos ? order : "",
@@ -630,7 +630,8 @@ async function readSlot(role, it, fp, precise, manual) {
     // una chiamata con Haiku sulla foto a ~1200 px; se incerta (o «Rileggi con modello preciso») UNA seconda
     // chiamata: ritaglio del metro ad alta risoluzione letto da Sonnet (se fallisce resta la prima lettura)
     r = await readMeasure(Object.assign({ model: READ_FAST }, base));
-    if ((precise || measureUnsure(r)) && S.mbusy[role] === fp && (precise || await measureCapOk(manual))) {
+    // con il metodo B (scelto dopo la prova a confronto) niente seconda chiamata automatica
+    if ((precise || (measureMethod() === "C" && measureUnsure(r))) && S.mbusy[role] === fp && (precise || await measureCapOk(manual))) {
       try { r = await readMeasure(Object.assign({ model: READ_PRECISE, detail: true, quick: r.quick }, base)); } catch (e) { if (precise) throw e; }
     }
     if (r) delete r.quick;
@@ -1665,6 +1666,92 @@ section("costi per articolo", () => {
     if (currentTab === "settings") renderUsage();
     if (d.what === "Misure") renderMshotsSoon();
   });
+});
+// ---------- Impostazioni → «Misure: prova a confronto» ----------
+// Sull'articolo aperto, con le 5 misure CONFERMATE a mano (= valori veri), rilegge le foto 1-5 con tre metodi e
+// registra costo ed errore: A = come prima (Sonnet, foto a 1500 px + ritaglio, fino a 3 tentativi), B = una chiamata
+// Haiku, C = Haiku e Sonnet sul ritaglio solo se incerta (metodo attuale). Risultati in localStorage «ll_measure_trials»;
+// la media su più articoli dice quale metodo tenere: il più economico con tutti gli errori nei limiti
+// (letta ±1 cm, stimata ±3 cm). Il metodo scelto è in «ll_measure_method» (B o C; predefinito C).
+const TRIAL_KEY = "ll_measure_trials";
+const TRIAL_METHODS = {
+  A: { name: "A · come prima (Sonnet, 2 chiamate)", run: (base, on) => readMeasure(Object.assign({ model: READ_PRECISE, side: 1500 }, base, on)).then(q => readMeasure(Object.assign({ model: READ_PRECISE, detail: true, quick: q.quick }, base, on))) },
+  B: { name: "B · una chiamata Haiku", run: (base, on) => readMeasure(Object.assign({ model: READ_FAST }, base, on)) },
+  C: { name: "C · Haiku, poi Sonnet se incerta", run: (base, on) => readMeasure(Object.assign({ model: READ_FAST }, base, on)).then(q => measureUnsure(q) ? readMeasure(Object.assign({ model: READ_PRECISE, detail: true, quick: q.quick }, base, on)).catch(() => q) : q) }
+};
+const measureMethod = () => store.get("ll_measure_method", "C") === "B" ? "B" : "C";
+function trials() { try { return JSON.parse(store.get(TRIAL_KEY, "[]")) || []; } catch (_) { return []; } }
+const withinLimit = (err, tipo) => err <= (tipo === "letta" ? 1 : 3) + 0.01;
+function trialSummary() {
+  const T = trials(), out = {};
+  for (const k of Object.keys(TRIAL_METHODS)) {
+    const rows = T.filter(t => t.methods && t.methods[k]);
+    if (!rows.length) continue;
+    let cost = 0, errSum = 0, n = 0, ok = 0, worst = 0;
+    rows.forEach(t => { const m = t.methods[k]; cost += m.cost; m.errs.forEach((e, i) => { if (e == null) return; errSum += e; n++; worst = Math.max(worst, e); if (withinLimit(e, m.tipi[i])) ok++; }); });
+    out[k] = { articles: rows.length, cost: cost / rows.length, err: n ? errSum / n : 0, worst, okAll: ok === n, ok, n };
+  }
+  return out;
+}
+function renderTrials() {
+  const box = $("mTrialBox"); if (!box) return;
+  const T = trials(), sum = trialSummary(), keys = Object.keys(sum);
+  if (!keys.length) { box.innerHTML = `<span class="hint">Nessuna prova ancora.</span>`; return; }
+  const good = keys.filter(k => sum[k].okAll).sort((a, b) => sum[a].cost - sum[b].cost);
+  const best = good[0] || null, cur = measureMethod();
+  const esc = t => String(t).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+  box.innerHTML = `<table class="usetab"><thead><tr><th>Metodo</th><th>Costo medio</th><th>Errore medio</th><th>Nei limiti</th></tr></thead><tbody>${keys.map(k =>
+      `<tr><th>${esc(TRIAL_METHODS[k].name)}<small>${sum[k].articles} ${sum[k].articles === 1 ? "articolo" : "articoli"} · peggiore ${fmtCm(sum[k].worst)} cm</small></th><td>${usdText(sum[k].cost)}</td><td>${fmtCm(sum[k].err)} cm</td><td>${sum[k].ok}/${sum[k].n}</td></tr>`).join("")}</tbody></table>
+    <span class="hint">${best ? `Il più economico con tutti gli errori nei limiti (letta ±1 cm, stimata ±3 cm): <b>${esc(TRIAL_METHODS[best].name)}</b>.` : "Nessun metodo ha tutti gli errori nei limiti: guarda il dettaglio qui sotto prima di scegliere."} In uso: <b>${esc(TRIAL_METHODS[cur].name)}</b>.</span>
+    ${best && best !== "A" && best !== cur ? `<button type="button" class="btn small" data-mmethod="${best}">Usa ${esc(TRIAL_METHODS[best].name)}</button>` : ""}
+    ${cur === "B" ? `<button type="button" class="btn small" data-mmethod="C">Torna al metodo C</button>` : ""}
+    <details class="mtrial-det"><summary>Dettaglio per articolo</summary>${T.slice().reverse().map(t => `<p class="hint"><b>${esc(t.title)}</b> · ${esc(fmtDate(t.at))}<br>A mano: ${t.hand.map(fmtCm).join(" / ")} cm<br>${Object.entries(t.methods).map(([k, m]) =>
+      `${k}: ${m.vals.map((v, i) => v == null ? "—" : fmtCm(v) + (m.tipi[i] === "stimata" ? "~" : "")).join(" / ")} · ${usdText(m.cost)}`).join("<br>")}</p>`).join("")}</details>`;
+}
+async function runTrial() {
+  const st = $("mTrialStatus"), say = (t, err) => { st.textContent = t; st.classList.toggle("err", !!err); };
+  if (!apiKey) return say("Serve la chiave Claude in Impostazioni.", true);
+  if (!measureFirst()) return say("Attiva «Le prime 5 foto sono le misure col metro» in Carica.", true);
+  const p = photoItems().slice(0, SLOT_ROLES.length);
+  if (p.length < SLOT_ROLES.length || confirmedCount() < SLOT_ROLES.length)
+    return say("Apri in Carica un articolo con le 5 foto col metro e conferma le 5 misure prese A MANO (sono i valori veri del confronto).", true);
+  const ask = window.LLAsk ? await window.LLAsk({ title: "Prova a confronto", body: "Rileggo le 5 foto con i 3 metodi. Costa circa 0,10–0,50 $ (quasi tutto il metodo A, come prima). Le misure confermate non cambiano.", ok: "Fai la prova", cancel: "Annulla" }) : { ok: true };
+  if (!ask.ok) return;
+  const btn = $("mTrialRun"); btn.disabled = true;
+  const hand = SLOT_ROLES.map(r => Number(measureValue(r).replace(",", ".")));
+  const M = window.LL_MEASURES, tag = articleKey(), res = {};
+  let spent = 0;
+  const onCost = e => { const d = e.detail || {}; if (String(d.what || "").startsWith("Prova misure")) spent += d.usd || 0; };
+  window.addEventListener("ll-cost", onCost);
+  try {
+    const blobs = await Promise.all(p.map(it => originalBlob(it)));
+    for (const k of Object.keys(TRIAL_METHODS)) {
+      spent = 0; const vals = [], tipi = [], errs = [];
+      for (let i = 0; i < SLOT_ROLES.length; i++) {
+        const role = SLOT_ROLES[i], m = M.SHOTS.find(x => x.role === role);
+        say(`Metodo ${k}: foto ${i + 1} di 5…`);
+        const base = { role, title: m.title, tip: m.tips.join(" "), range: m.range, blob: blobs[i], pos: i + 1 };
+        const on = { call: { what: "Prova misure " + k, tag, maxAttempts: k === "A" ? 3 : 2 } };
+        try { const r = await TRIAL_METHODS[k].run(base, on); vals.push(r.valore_cm); tipi.push(r.tipo); errs.push(Math.round(Math.abs(r.valore_cm - hand[i]) * 10) / 10); }
+        catch (e) { vals.push(null); tipi.push("letta"); errs.push(null); if (e && e.code === "credit") throw e; }
+      }
+      res[k] = { cost: spent, vals, tipi, errs };
+    }
+    const t = trials();
+    t.push({ at: Date.now(), title: (S.text && S.text.titolo) || [S.cat, $("brand").value].filter(Boolean).join(" ") || "Articolo", hand, methods: res });
+    store.set(TRIAL_KEY, JSON.stringify(t.slice(-20)));
+    say("Prova fatta. Ripetila su altri articoli misurati a mano: la tabella fa la media.");
+  } catch (e) { say((e && (e.userText || e.message)) || "Prova non riuscita.", true); }
+  finally { window.removeEventListener("ll-cost", onCost); btn.disabled = false; renderTrials(); }
+}
+section("prova misure", () => {
+  $("mTrialRun").addEventListener("click", runTrial);
+  $("mTrialPanel").addEventListener("click", e => {
+    const b = e.target.closest("[data-mmethod]");
+    if (b) { store.set("ll_measure_method", b.dataset.mmethod); renderTrials(); return; }
+    if (e.target.closest("#mTrialClear")) { store.set(TRIAL_KEY, "[]"); renderTrials(); }
+  });
+  renderTrials();
 });
 function saveHistory(t, id) {
   if (!stock) return id || null;

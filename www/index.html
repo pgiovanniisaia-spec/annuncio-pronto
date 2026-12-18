@@ -402,6 +402,13 @@
     </div>
     <span class="hint">Ricarica e saldo sono sui siti di Anthropic e OpenAI: il pulsante apre la pagina giusta nel browser (l'app non può pagare né leggere il saldo). I consumi qui sopra li calcola ListLab dai token di ogni chiamata, su questo telefono: sono molto vicini al reale.</span>
   </section>
+  <section class="panel" id="mTrialPanel">
+    <div class="step"><h2>Misure: prova a confronto</h2></div>
+    <span class="hint">Apri in Carica un articolo con le 5 foto col metro e conferma le 5 misure prese a mano. Qui rileggo le foto con 3 metodi — A come prima (Sonnet), B una chiamata Haiku, C Haiku e Sonnet solo se incerta — e confronto costo ed errore. Ripeti su 3 articoli: la tabella fa la media e indica il più economico che resta nei limiti (letta ±1 cm, stimata ±3 cm).</span>
+    <div class="toolbar"><button class="btn primary" type="button" id="mTrialRun">Prova sull'articolo aperto</button><button class="btn" type="button" id="mTrialClear">Azzera le prove</button></div>
+    <div class="status" id="mTrialStatus" role="status"></div>
+    <div class="usage" id="mTrialBox"></div>
+  </section>
   <section class="panel" id="backupPanel">
     <div class="step"><h2>Backup e spazio</h2></div>
     <span class="hint" id="storageInfo">Controllo lo spazio…</span>
