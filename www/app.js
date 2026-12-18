@@ -341,8 +341,9 @@ section("misure dalle foto", () => {
   decorateMeasures(document);
 });
 
-// lettura di UNA foto misure: 1) Claude trova il metro sulla foto ridotta (~1500 px); 2) l'app ritaglia
-// quella zona dalla foto originale a buona risoluzione; 3) Claude legge (o stima) i cm. Dà SEMPRE un valore.
+// lettura di UNA foto misure: 1) UNA chiamata (Haiku) sulla foto a ~1200 px dà subito valore, tipo, margine e dove sta
+// il metro; 2) solo se incerta, l'app ritaglia quella zona dalla foto originale ad alta risoluzione e Sonnet la rilegge.
+// Dà SEMPRE un valore.
 function canvasFrom(src, sx, sy, sw, sh, maxSide) {
   const k = Math.min(1, maxSide / Math.max(sw, sh));
   const c = document.createElement("canvas"); c.width = Math.max(1, Math.round(sw * k)); c.height = Math.max(1, Math.round(sh * k));
@@ -354,62 +355,79 @@ async function readMeasure(o) {
   if (!apiKey) throw new Error("Per leggere il metro serve la chiave Claude: aggiungila in Impostazioni.");
   const name = MEASURE_NAMES[o.role] || o.role, T = window.LLClaude.S;
   const img = await window.LLImg.decode(o.blob), W = img.width, H = img.height;
-  // 1) dove sta il metro, e se sembra la misura di questa posizione (solo per il consiglio: il valore si legge comunque)
-  const order = "Ordine delle foto: 1 lunghezza totale, 2 larghezza fondo, 3 ascella-ascella, 4 larghezza spalle, 5 lunghezza manica.";
-  const loc = await callClaudeB64([b64Of(canvasFrom(img, 0, 0, W, H, 1500), 0.85)], [
-    `${o.pos ? "Questa è la foto " + o.pos + " delle 5 foto delle misure. " : ""}Dovrebbe mostrare la misura «${name}» (${o.title}) di un capo steso in piano, con un metro a nastro sopra.`,
-    o.tip ? "Dove va il metro per questa misura: " + o.tip : "",
-    o.pos ? order : "",
-    "Trova la zona che serve: il tratto di metro e i due punti del capo dove la misura inizia e finisce.",
-    "Il box va dato SEMPRE quando c'è un metro, anche se sembra messo su un'altra misura: il valore si legge comunque.",
-    "Se il metro sembra messo su un'altra misura (es. lungo la manica invece che da un'ascella all'altra), misura_giusta = false e in «sembra» scrivi quale misura sembra, con l'articolo (es. «la lunghezza manica»): è solo un consiglio per l'utente."
-  ].filter(Boolean).join("\n"), 1200, {
-      name: "consegna_zona_metro", description: "Consegna dove si trova il metro da leggere.",
+  try {
+    // 1) UNA chiamata sulla foto intera a ~1200 px: dove sta il metro, se sembra la misura giusta, e subito il valore
+    let q = o.quick;
+    if (!q) {
+      const order = "Ordine delle foto: 1 lunghezza totale, 2 larghezza fondo, 3 ascella-ascella, 4 larghezza spalle, 5 lunghezza manica.";
+      q = await callClaudeB64([b64Of(canvasFrom(img, 0, 0, W, H, 1200), 0.85)], [
+        `${o.pos ? "Questa è la foto " + o.pos + " delle 5 foto delle misure. " : ""}Dovrebbe mostrare la misura «${name}» (${o.title}) di un capo steso in piano, con un metro a nastro sopra.`,
+        o.tip ? "Dove va il metro per questa misura: " + o.tip : "",
+        o.pos ? order : "",
+        "Leggi il metro: valore_cm = numero letto alla fine della misura meno il numero all'inizio (di solito 0).",
+        "Dai SEMPRE un valore: l'utente lo controlla e lo conferma, quindi la tua stima migliore è più utile di nessuna risposta.",
+        "- tipo \"letta\": il metro copre tutta la misura e i numeri si leggono bene. margine_cm 0,5 (1 se le tacche sono poco nitide).",
+        "- tipo \"stimata\": metro tagliato, che non arriva al bordo del capo, numeri poco leggibili o nessun metro. margine_cm realistico (più ampio quando sei meno sicuro).",
+        "Leggi il metro così com'è anche se sembra messo su un'altra misura. In quel caso misura_giusta = false e in «sembra» scrivi quale misura sembra, con l'articolo (es. «la lunghezza manica»): è solo un consiglio per l'utente.",
+        "Il box (metro + punti di inizio e fine della misura) va dato SEMPRE quando c'è un metro: serve per un eventuale controllo ingrandito."
+      ].filter(Boolean).join("\n"), 1200, {
+        name: "consegna_misura_rapida", description: "Consegna la misura letta dal metro e dove si trova il metro.",
+        input_schema: T.obj({
+          trovato: T.bool("true se nella foto c'è un metro a nastro sul capo"),
+          misura_giusta: T.bool("true se il metro sembra messo sulla misura richiesta"),
+          sembra: T.str("se misura_giusta è false: quale misura sembra, con l'articolo; altrimenti vuoto"),
+          inclinata: T.bool("true se la foto non è scattata dall'alto (prospettiva evidente: il capo appare trapezoidale)"),
+          box: T.arr(T.num(""), "[x0,y0,x1,y1] da 0 a 1 (0,0 in alto a sinistra): metro + punti di inizio e fine della misura"),
+          valore_cm: T.num("misura in centimetri, sempre maggiore di 0"),
+          tipo: T.str("uno tra: letta, stimata"),
+          margine_cm: T.num("incertezza in cm (± margine)"),
+          nota: T.str("nota breve in italiano (vuota se tutto chiaro)")
+        })
+      }, x => !(Number(x.valore_cm) > 0) ? 'il campo "valore_cm" deve essere maggiore di 0: dai la tua stima migliore'
+        : x.trovato && !(Array.isArray(x.box) && x.box.length === 4) ? 'il campo "box" deve avere 4 numeri' : "", o.model || READ_FAST, o.call);
+    }
+    const found = !!q.trovato;
+    const seems = q.misura_giusta === false ? String(q.sembra || "").trim() || "un'altra misura" : "";
+    const tilted = !!q.inclinata || (o.sensorTilt != null && o.sensorTilt > 10);
+    if (!o.detail) {
+      const res = checkMeasure(q, Object.assign({}, o, { found, seems, tilted }));
+      res.quick = q;
+      return res;
+    }
+    // 2) SOLO se la prima lettura è incerta: ritaglio della zona del metro dalla foto originale (margine 8%),
+    //    lato lungo max 1568 px (senza metro: foto intera), e lettura col modello indicato (Sonnet)
+    let [x0, y0, x1, y1] = found && Array.isArray(q.box) && q.box.length === 4 ? q.box.map(Number) : [0, 0, 1, 1];
+    if (!(x1 > x0 && y1 > y0)) [x0, y0, x1, y1] = [0, 0, 1, 1];
+    const padX = 0.08 * (x1 - x0), padY = 0.08 * (y1 - y0);
+    const sx = Math.max(0, (x0 - padX) * W), sy = Math.max(0, (y0 - padY) * H);
+    const sw = Math.min(W, (x1 + padX) * W) - sx, sh = Math.min(H, (y1 + padY) * H) - sy;
+    const crop = canvasFrom(img, sx, sy, sw, sh, 1568);
+    const r = await callClaudeB64([b64Of(crop, 0.92)], [
+      `Misura richiesta: «${name}» (${o.title}). L'immagine è ${found ? "un ritaglio" : "una foto"} di ${crop.width}×${crop.height} px di un capo steso${found ? " con un metro a nastro" : ""}.`,
+      "Dai SEMPRE un valore in centimetri: l'utente lo controlla e lo conferma, quindi la tua stima migliore è più utile di nessuna risposta.",
+      "- tipo \"letta\": il metro copre tutta la misura e i numeri si leggono. valore_cm = numero letto alla fine della misura meno il numero all'inizio (di solito 0). margine_cm 0,5 (1 se le tacche sono poco nitide).",
+      "- tipo \"stimata\": il metro è tagliato, non arriva al bordo del capo, i numeri si leggono male o non c'è un metro. Se ci sono tacche: usa DUE o più tacche visibili per ricavare i pixel per centimetro, misura in pixel lo spazio mancante dall'ultima tacca leggibile fino al bordo del capo, convertilo in cm e sommalo all'ultima tacca letta, e compila «stima» con le coordinate in pixel di QUESTA immagine. Senza tacche usabili stima dalle proporzioni del capo. margine_cm realistico (più ampio quando sei meno sicuro).",
+      tilted ? "- La foto è INCLINATA (non dall'alto): tieni conto della prospettiva e usa un margine_cm più ampio." : "",
+      "Leggi il metro così com'è anche se sembra messo su un'altra misura: non è compito tuo giudicarlo.",
+      "Se il tipo non è \"stimata\", metti 0 in tutti i campi di «stima»."
+    ].filter(Boolean).join("\n"), 2000, {
+      name: "consegna_misura", description: "Consegna la misura letta dal metro.",
       input_schema: T.obj({
-        trovato: T.bool("true se nella foto c'è un metro a nastro sul capo"),
-        misura_giusta: T.bool("true se il metro sembra messo sulla misura richiesta"),
-        sembra: T.str("se misura_giusta è false: quale misura sembra, con l'articolo (es. «la lunghezza manica»); altrimenti vuoto"),
-        box: T.arr(T.num(""), "[x0,y0,x1,y1] da 0 a 1 (0,0 in alto a sinistra): metro + punti di inizio e fine della misura"),
-        inclinata: T.bool("true se la foto non è scattata dall'alto (prospettiva evidente: il capo appare trapezoidale)")
+        valore_cm: T.num("misura in centimetri, sempre maggiore di 0"),
+        tipo: T.str("uno tra: letta, stimata"),
+        margine_cm: T.num("incertezza in cm (± margine)"),
+        nota: T.str("nota breve in italiano (vuota se tutto chiaro)"),
+        inclinata: T.bool("true se la foto è inclinata"),
+        stima: T.obj({
+          tacca1_cm: T.num("cm della prima tacca usata"), tacca1_px: T.arr(T.num(""), "[x,y] in pixel dell'immagine"),
+          tacca2_cm: T.num("cm della seconda tacca usata"), tacca2_px: T.arr(T.num(""), "[x,y] in pixel"),
+          ultima_cm: T.num("ultima tacca leggibile, in cm"), ultima_px: T.arr(T.num(""), "[x,y] in pixel"),
+          bordo_px: T.arr(T.num(""), "[x,y] in pixel del bordo del capo dove finisce la misura")
+        }, "dati della stima (zeri se non stimata o senza tacche)")
       })
-    }, x => x.trovato && !(Array.isArray(x.box) && x.box.length === 4) ? 'il campo "box" deve avere 4 numeri' : "", o.model || READ_FAST, o.call);
-  const found = !!loc.trovato;
-  const seems = loc.misura_giusta === false ? String(loc.sembra || "").trim() || "un'altra misura" : "";
-  const tilted = !!loc.inclinata || (o.sensorTilt != null && o.sensorTilt > 10);
-  // 2) ritaglio della zona del metro dalla foto originale (margine 8%), lato lungo max 1568 px; senza metro: foto intera
-  let [x0, y0, x1, y1] = found && Array.isArray(loc.box) && loc.box.length === 4 ? loc.box.map(Number) : [0, 0, 1, 1];
-  if (!(x1 > x0 && y1 > y0)) [x0, y0, x1, y1] = [0, 0, 1, 1];
-  const padX = 0.08 * (x1 - x0), padY = 0.08 * (y1 - y0);
-  const sx = Math.max(0, (x0 - padX) * W), sy = Math.max(0, (y0 - padY) * H);
-  const sw = Math.min(W, (x1 + padX) * W) - sx, sh = Math.min(H, (y1 + padY) * H) - sy;
-  const crop = canvasFrom(img, sx, sy, sw, sh, 1568);
-  if (img.close) img.close();
-  // 3) lettura: SEMPRE un valore (letto, oppure la stima migliore con il suo margine)
-  const r = await callClaudeB64([b64Of(crop, 0.92)], [
-    `Misura richiesta: «${name}» (${o.title}). L'immagine è ${found ? "un ritaglio" : "una foto"} di ${crop.width}×${crop.height} px di un capo steso${found ? " con un metro a nastro" : ""}.`,
-    "Dai SEMPRE un valore in centimetri: l'utente lo controlla e lo conferma, quindi la tua stima migliore è più utile di nessuna risposta.",
-    "- tipo \"letta\": il metro copre tutta la misura e i numeri si leggono. valore_cm = numero letto alla fine della misura meno il numero all'inizio (di solito 0). margine_cm 0,5 (1 se le tacche sono poco nitide).",
-    "- tipo \"stimata\": il metro è tagliato, non arriva al bordo del capo, i numeri si leggono male o non c'è un metro. Se ci sono tacche: usa DUE o più tacche visibili per ricavare i pixel per centimetro, misura in pixel lo spazio mancante dall'ultima tacca leggibile fino al bordo del capo, convertilo in cm e sommalo all'ultima tacca letta, e compila «stima» con le coordinate in pixel di QUESTA immagine. Senza tacche usabili stima dalle proporzioni del capo. margine_cm realistico (più ampio quando sei meno sicuro).",
-    tilted ? "- La foto è INCLINATA (non dall'alto): tieni conto della prospettiva e usa un margine_cm più ampio." : "",
-    "Leggi il metro così com'è anche se sembra messo su un'altra misura: non è compito tuo giudicarlo.",
-    "Se il tipo non è \"stimata\", metti 0 in tutti i campi di «stima»."
-  ].filter(Boolean).join("\n"), 2000, {
-    name: "consegna_misura", description: "Consegna la misura letta dal metro.",
-    input_schema: T.obj({
-      valore_cm: T.num("misura in centimetri, sempre maggiore di 0"),
-      tipo: T.str("uno tra: letta, stimata"),
-      margine_cm: T.num("incertezza in cm (± margine)"),
-      nota: T.str("nota breve in italiano (vuota se tutto chiaro)"),
-      inclinata: T.bool("true se la foto è inclinata"),
-      stima: T.obj({
-        tacca1_cm: T.num("cm della prima tacca usata"), tacca1_px: T.arr(T.num(""), "[x,y] in pixel dell'immagine"),
-        tacca2_cm: T.num("cm della seconda tacca usata"), tacca2_px: T.arr(T.num(""), "[x,y] in pixel"),
-        ultima_cm: T.num("ultima tacca leggibile, in cm"), ultima_px: T.arr(T.num(""), "[x,y] in pixel"),
-        bordo_px: T.arr(T.num(""), "[x,y] in pixel del bordo del capo dove finisce la misura")
-      }, "dati della stima (zeri se non stimata o senza tacche)")
-    })
-  }, x => !(Number(x.valore_cm) > 0) ? 'il campo "valore_cm" deve essere maggiore di 0: dai la tua stima migliore' : "", o.model || READ_FAST, o.call);
-  return checkMeasure(r, Object.assign({}, o, { found, seems, tilted }));
+    }, x => !(Number(x.valore_cm) > 0) ? 'il campo "valore_cm" deve essere maggiore di 0: dai la tua stima migliore' : "", o.model || READ_PRECISE, o.call);
+    return checkMeasure(r, Object.assign({}, o, { found, seems, tilted }));
+  } finally { if (img.close) img.close(); }
 }
 // controlli sulla risposta: calcolo della stima rifatto dall'app, margine, consigli (mai un errore)
 function checkMeasure(r, o) {
@@ -583,11 +601,13 @@ async function readSlot(role, it, fp, precise) {
     if (S.mbusy[role] !== fp || S.mslot[role] !== fp) return;   // nel frattempo la foto è stata spostata
     const blob = await originalBlob(it);
     const base = { role, title: m.title, tip: m.tips.join(" "), range: m.range, blob, pos, call: { what: "Misure", tag: articleKey() } };
-    r = await readMeasure(Object.assign({ model: precise ? READ_PRECISE : READ_FAST }, base));
-    // lettura incerta con Haiku: si rifà UNA volta col modello preciso (se fallisce resta la prima lettura)
-    if (!precise && measureUnsure(r) && S.mbusy[role] === fp) {
-      try { r = await readMeasure(Object.assign({ model: READ_PRECISE }, base)); } catch (_) {}
+    // una chiamata con Haiku sulla foto a ~1200 px; se incerta (o «Rileggi con modello preciso») UNA seconda
+    // chiamata: ritaglio del metro ad alta risoluzione letto da Sonnet (se fallisce resta la prima lettura)
+    r = await readMeasure(Object.assign({ model: READ_FAST }, base));
+    if ((precise || measureUnsure(r)) && S.mbusy[role] === fp) {
+      try { r = await readMeasure(Object.assign({ model: READ_PRECISE, detail: true, quick: r.quick }, base)); } catch (e) { if (precise) throw e; }
     }
+    if (r) delete r.quick;
   } catch (e) {
     err = (e && (e.userText || e.message)) || "Lettura non riuscita: tocca «Rileggi».";
     if (window.LLError && window.LLError.explain) { try { const x = window.LLError.explain(err); if (x && x.text && x.title !== "Qualcosa non ha funzionato") err = x.text; } catch (_) {} }
