@@ -19,6 +19,9 @@ const SLOT_ROLES = ["length", "hem", "pit", "shoulders", "sleeve"];
 // lettura delle foto misure: usate da refresh(), che gira già all'avvio (quindi qui in cima)
 let msyncTimer = 0, mreading = 0;
 const mwait = [];
+// registro costi (usato anche dalle misure, che si disegnano all'avvio): qui in cima per il TDZ
+const COST_KEY = "ll_costs";
+const usdText = v => (v || 0).toLocaleString("it-IT", { minimumFractionDigits: (v || 0) < 0.1 ? 3 : 2, maximumFractionDigits: (v || 0) < 0.1 ? 3 : 2 }) + " $";
 const SLOT_SHORT = { length: "Lungh.", hem: "Fondo", pit: "Ascella", shoulders: "Spalle", sleeve: "Manica" };
 const S = { items: [], cat: "Scarpe", tone: "amichevole", fmt: "34", writing: false, text: null, histId: null };
 let nextId = 1;
@@ -262,6 +265,8 @@ function pendingMeasures() { return Object.keys(S.mprop).filter(k => MEASURES[k]
 const measureValue = role => { const e = $(MEASURES[role]); return e ? e.value.trim() : ""; };
 const isConfirmed = role => !!measureValue(role) && !S.mprop[role];
 function confirmedCount() { return SLOT_ROLES.filter(isConfirmed).length; }
+// quanto sono costate finora le letture delle misure dell'articolo aperto (registro ll_costs, voce «Misure»)
+function measureCost() { if (!S.archId) return 0; const c = costLedger()[S.archId]; return (c && c.parts && c.parts.Misure) || 0; }
 // blocca scrittura e copia dell'annuncio: con le misure dalle foto servono tutte e 5 confermate
 function measureBlock() {
   if (measureFirst() && mode() !== "photos") {
@@ -364,7 +369,7 @@ async function readMeasure(o) {
         box: T.arr(T.num(""), "[x0,y0,x1,y1] da 0 a 1 (0,0 in alto a sinistra): metro + punti di inizio e fine della misura"),
         inclinata: T.bool("true se la foto non è scattata dall'alto (prospettiva evidente: il capo appare trapezoidale)")
       })
-    }, x => x.trovato && !(Array.isArray(x.box) && x.box.length === 4) ? 'il campo "box" deve avere 4 numeri' : "", READ_MODEL());
+    }, x => x.trovato && !(Array.isArray(x.box) && x.box.length === 4) ? 'il campo "box" deve avere 4 numeri' : "", READ_MODEL(), o.call);
   const found = !!loc.trovato;
   const seems = loc.misura_giusta === false ? String(loc.sembra || "").trim() || "un'altra misura" : "";
   const tilted = !!loc.inclinata || (o.sensorTilt != null && o.sensorTilt > 10);
@@ -400,7 +405,7 @@ async function readMeasure(o) {
         bordo_px: T.arr(T.num(""), "[x,y] in pixel del bordo del capo dove finisce la misura")
       }, "dati della stima (zeri se non stimata o senza tacche)")
     })
-  }, x => !(Number(x.valore_cm) > 0) ? 'il campo "valore_cm" deve essere maggiore di 0: dai la tua stima migliore' : "", READ_MODEL());
+  }, x => !(Number(x.valore_cm) > 0) ? 'il campo "valore_cm" deve essere maggiore di 0: dai la tua stima migliore' : "", READ_MODEL(), o.call);
   return checkMeasure(r, Object.assign({}, o, { found, seems, tilted }));
 }
 // controlli sulla risposta: calcolo della stima rifatto dall'app, margine, consigli (mai un errore)
@@ -484,12 +489,14 @@ function renderMshotsSoon() { clearTimeout(mrenderTimer); mrenderTimer = setTime
 function renderMshots() {
   const M = window.LL_MEASURES, box = $("mshotList"); if (!M || !box) return;
   const on = measureFirst(); box.hidden = !on;
-  ["mshotsHint", "mCount"].forEach(id => { const h = $(id); if (h) h.hidden = !on; });
+  ["mshotsHint", "mCount", "mCost"].forEach(id => { const h = $(id); if (h) h.hidden = !on; });
   if (!on) { box.innerHTML = ""; return; }
   const esc = t => String(t == null ? "" : t).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
   const p = photoItems(), n = confirmedCount();
   const cnt = $("mCount");
   if (cnt) { cnt.textContent = `Misure confermate ${n}/${SLOT_ROLES.length}`; cnt.classList.toggle("done", n === SLOT_ROLES.length); }
+  const mc = $("mCost"), spent = measureCost();
+  if (mc) { mc.hidden = !spent; mc.textContent = spent ? `Letture: ${usdText(spent)}` : ""; }
   // se il campo che sta scrivendo l'utente è qui dentro, non ridisegnare (perderebbe il cursore)
   const ae = document.activeElement;
   if (ae && box.contains(ae) && ae.matches("input")) return;
@@ -570,7 +577,7 @@ async function readSlot(role, it, fp) {
   try {
     if (S.mbusy[role] !== fp || S.mslot[role] !== fp) return;   // nel frattempo la foto è stata spostata
     const blob = await originalBlob(it);
-    r = await readMeasure({ role, title: m.title, tip: m.tips.join(" "), range: m.range, blob, pos });
+    r = await readMeasure({ role, title: m.title, tip: m.tips.join(" "), range: m.range, blob, pos, call: { what: "Misure", tag: articleKey() } });
   } catch (e) {
     err = (e && (e.userText || e.message)) || "Lettura non riuscita: tocca «Rileggi».";
     if (window.LLError && window.LLError.explain) { try { const x = window.LLError.explain(err); if (x && x.text && x.title !== "Qualcosa non ha funzionato") err = x.text; } catch (_) {} }
@@ -1367,8 +1374,8 @@ Per OGNI foto, nell'ordine, indica il riquadro che contiene l'intero articolo (p
   return r.box;
 }
 async function callClaude(items, prompt, maxTokens, tool, validate) { return callClaudeB64(items.map(aiImage), prompt, maxTokens, tool, validate); }
-async function callClaudeB64(images, prompt, maxTokens, tool, validate, modelOverride) {
-  const r = await window.LLClaude.callTool({ key: apiKey, model: modelOverride || model, images, prompt, tool, maxTokens: Math.max(maxTokens || 0, 2000), validate });
+async function callClaudeB64(images, prompt, maxTokens, tool, validate, modelOverride, extra) {
+  const r = await window.LLClaude.callTool(Object.assign({ key: apiKey, model: modelOverride || model, images, prompt, tool, maxTokens: Math.max(maxTokens || 0, 2000), validate }, extra || {}));
   return r.input;
 }
 
@@ -1509,7 +1516,6 @@ function coverThumb() {
 // ---------- costo AI per articolo: ogni chiamata a Claude e OpenAI manda un evento "ll-cost" ----------
 // Registro in localStorage "ll_costs": { <chiave articolo>: { claude, openai, calls, last } }. La chiave è
 // S.archId (la stessa dell'Archivio); il Magazzino la conserva nell'articolo (archId) e mostra il totale.
-const COST_KEY = "ll_costs";
 function articleKey() { if (!S.archId) S.archId = S.histId ? String(S.histId) : ("a" + Date.now().toString(36)); return S.archId; }
 function costLedger() { try { return JSON.parse(store.get(COST_KEY, "{}")) || {}; } catch (_) { return {}; } }
 // consumi per GIORNO (per «Credito e consumi» in Impostazioni): localStorage "ll_cost_days"
@@ -1545,7 +1551,6 @@ function sumDays(D, pick) {
   for (const [k, x] of Object.entries(D)) if (pick(k)) { t.claude += x.claude || 0; t.openai += x.openai || 0; t.calls += x.calls || 0; }
   t.total = t.claude + t.openai; return t;
 }
-const usdText = v => (v || 0).toLocaleString("it-IT", { minimumFractionDigits: (v || 0) < 0.1 ? 3 : 2, maximumFractionDigits: (v || 0) < 0.1 ? 3 : 2 }) + " $";
 // ---------- Impostazioni → «Credito e consumi» ----------
 // pagine ufficiali di ricarica e consumi (si aprono nel browser del telefono)
 const EXT = {
@@ -1590,12 +1595,15 @@ section("costi per articolo", () => {
     try { addCostDay(d); } catch (_) {}
     const key = d.tag || articleKey(), L = costLedger(), c = L[key] || { claude: 0, openai: 0, calls: 0 };
     c[d.provider === "openai" ? "openai" : "claude"] += d.usd; c.calls++; c.last = Date.now();
+    // voci per tipo di lavoro (es. «Misure»): le chiamate senza voce restano solo nel totale
+    if (d.what === "Misure") { c.parts = c.parts || {}; c.parts.Misure = (c.parts.Misure || 0) + d.usd; }
     L[key] = c;
     const keys = Object.keys(L);                       // si tengono gli ultimi 400 articoli
     if (keys.length > 400) keys.sort((a, b) => (L[a].last || 0) - (L[b].last || 0)).slice(0, keys.length - 400).forEach(k => delete L[k]);
     store.set(COST_KEY, JSON.stringify(L));
     if (stock && currentTab === "stock") stock.render();
     if (currentTab === "settings") renderUsage();
+    if (d.what === "Misure") renderMshotsSoon();
   });
 });
 function saveHistory(t, id) {

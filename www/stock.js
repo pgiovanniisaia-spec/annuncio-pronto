@@ -127,7 +127,7 @@
     function costOf(e) {
       let L = {}; try { L = JSON.parse(localStorage.getItem("ll_costs") || "{}") || {}; } catch (_) {}
       const c = L[e.archId] || L[String(e.id)] || null;
-      return c ? { claude: c.claude || 0, openai: c.openai || 0, total: (c.claude || 0) + (c.openai || 0), calls: c.calls || 0 } : null;
+      return c ? { claude: c.claude || 0, openai: c.openai || 0, total: (c.claude || 0) + (c.openai || 0), calls: c.calls || 0, misure: (c.parts && c.parts.Misure) || 0 } : null;
     }
     // sotto i 10 centesimi si mostrano 3 decimali (una descrizione costa meno di un centesimo)
     const usd = v => (v || 0).toLocaleString("it-IT", { minimumFractionDigits: (v || 0) < 0.1 ? 3 : 2, maximumFractionDigits: (v || 0) < 0.1 ? 3 : 2 }) + " $";
@@ -155,7 +155,7 @@
       return `<div class="sk-detail">
         <div class="seg" role="group" aria-label="Stato">${STATES.map(s => `<button type="button" data-act="state" data-v="${s.id}" aria-pressed="${e.status === s.id}">${s.label}</button>`).join("")}</div>
         ${e.descrizione ? `<p class="sk-desc">${esc(e.descrizione)}</p>` : `<p class="hint">Solo foto: nessuna descrizione. Riaprilo per scriverla quando vuoi.</p>`}
-        ${costOf(e) ? `<p class="hint sk-cost">Costo AI di questo articolo: <b>${usd(costOf(e).total)}</b> (Claude ${usd(costOf(e).claude)} · OpenAI ${usd(costOf(e).openai)} · ${costOf(e).calls} ${costOf(e).calls === 1 ? "chiamata" : "chiamate"})</p>` : ""}
+        ${costOf(e) ? `<p class="hint sk-cost">Costo AI di questo articolo: <b>${usd(costOf(e).total)}</b> (Claude ${usd(costOf(e).claude)} · OpenAI ${usd(costOf(e).openai)} · ${costOf(e).calls} ${costOf(e).calls === 1 ? "chiamata" : "chiamate"})${costOf(e).misure ? ` · di cui Misure <b>${usd(costOf(e).misure)}</b>` : ""}</p>` : ""}
         ${e.archived ? `<p class="hint">Venduto da più di 30 giorni: le foto grandi sono state tolte dal telefono dopo il backup del ${esc(fmt(e.archived))}. Restano anteprima e dati; le foto sono nel file di backup.</p>` : ""}
         <div class="toolbar">
           <button type="button" class="btn primary" data-act="reopen">Riapri</button>

@@ -477,6 +477,8 @@ input.mpending{border-color:#C98A12;background:#FFF7E3}
 .mrow.busy .mst{color:var(--muted)}
 .mrow.todo .mst{color:var(--fg)}
 .mtxt .mtip{color:#B35C00;font-weight:600;background:#FFF0DE;border-radius:8px;padding:5px 8px;margin-top:2px}
+.mcountrow{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+.mcost{font-size:12.5px;color:var(--muted)}
 .mcount{align-self:flex-start;font-weight:700;font-size:13px;padding:3px 9px;border-radius:999px;background:#FFF0DE;color:#B35C00}
 .mcount.done{background:color-mix(in srgb,var(--accent) 14%,transparent);color:var(--accent)}
 .mfix{display:inline-flex;align-items:center;gap:6px;font-size:13px;color:var(--muted)}
